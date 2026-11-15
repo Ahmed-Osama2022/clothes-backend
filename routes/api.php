@@ -32,6 +32,10 @@ Route::group(['prefix' => 'v1', 'namespace' => "App\Http\Controllers\Api\V1"], f
 
   // Products
   Route::apiResource('products', 'ProductController');
+  // Color galleries (photos stored on the variants) are opt-in: clients call
+  // this only when they render a swatch/gallery per color.
+  Route::get('products/{product}/colors', 'ProductController@colors')
+    ->name('api.v1.products.colors');
 
   // Orders
   // Every order belongs to a customer, so checkout requires a Sanctum-

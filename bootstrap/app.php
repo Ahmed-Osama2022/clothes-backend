@@ -6,6 +6,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 // use Throwable;
 
@@ -36,6 +37,15 @@ return Application::configure(basePath: dirname(__DIR__))
 
     $exceptions->render(function (Throwable $e, Request $request) {
       if (! $request->is('api/*')) {
+        return null;
+      }
+
+      // This callback is registered first, so it would otherwise shadow the
+      // handlers below/framework defaults. Two exceptions must keep their own
+      // shape: AuthenticationException → 401 {message,status}, and
+      // ValidationException → 422 {message,errors}. Returning null lets them
+      // fall through instead of becoming a 500.
+      if ($e instanceof AuthenticationException || $e instanceof ValidationException) {
         return null;
       }
 

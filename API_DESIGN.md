@@ -42,6 +42,17 @@ price rule:  variant.price ?? product.price
 stock rule:  variant.quantity
 ```
 
+A photo attaches to a variant row (the row that carries size + color), so a color's
+gallery is repeated across its sizes. To keep the product payloads small:
+
+- `GET /api/v1/products` and `GET /api/v1/products/{slug}` return the product, its
+  **own** gallery (`images[]`) and its `variants[]` — no per-color photos, no derived
+  grouping.
+- `GET /api/v1/products/{slug}/colors` is opt-in and returns one entry per color:
+  `key`, localized `name`, `colorHex`, `inStock`, `sizes[]` (each with `variantId`)
+  and the `images` of every variant carrying that color, de-duplicated by URL.
+  Clients call it only when they render a swatch + gallery per color.
+
 ---
 
 ## 3. Endpoints
@@ -54,6 +65,7 @@ stock rule:  variant.quantity
 | GET | `/api/categories/{category:slug}` | bound by slug (`HasSlug`) |
 | GET | `/api/products` | filters: `?category= &search= &size= &color= &min_price= &max_price= &sort= &page=` |
 | GET | `/api/products/{product:slug}` | full detail incl. `variants[]`, `images[]` |
+| GET | `/api/products/{product:slug}/colors` | **implemented** — photos grouped per color (opt-in) |
 | GET | `/api/products/{product:slug}/variants` | variant list |
 | GET | `/api/variants/{sku}` | barcode / warehouse / support lookup (SKU is a *filter key*, not identity) |
 

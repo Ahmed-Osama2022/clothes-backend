@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Category;
+use App\Models\Image;
 use App\Models\Product;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Seeder;
@@ -11,8 +12,12 @@ class ImageSeeder extends Seeder
 {
   /**
    * Curated Unsplash clothing/fashion photos (every link was checked and
-   * returns a real image). Two per category and three per product are handed
-   * out in order, so seeding is deterministic instead of random.
+   * returns a real image), handed out in order so seeding is deterministic
+   * instead of random.
+   *
+   * Distribution: two per category, three per product (the shared gallery), and
+   * two per color of each product (the gallery that follows the color swatch).
+   * Photos live on the variant rows, which is where the color is stored.
    *
    * Also used by ImageFactory, so factory-made images are never placeholders.
    *
@@ -85,12 +90,14 @@ class ImageSeeder extends Seeder
 
   private const PRODUCT_IMAGES = 3;
 
+  private const COLOR_IMAGES = 2;
+
   /**
-   * Attach curated Unsplash photos to every category and product.
+   * Attach curated Unsplash photos to every category, product and color.
    *
-   * Photos are handed out sequentially through PHOTOS (60 links for
-   * 3×2 + 18×3 = 60 slots), so every gallery is distinct and stable across
-   * re-seeds. saveMany()/create() fills imageable_type/imageable_id.
+   * The cursor keeps moving through PHOTOS (wrapping after the last link), so
+   * every gallery is distinct and stable across re-seeds. saveMany()/create()
+   * fills imageable_type/imageable_id; variant photos are bulk-inserted.
    */
   public function run(): void
   {
@@ -107,9 +114,53 @@ class ImageSeeder extends Seeder
       $this->attachImages($category, self::CATEGORY_IMAGES, $nextUrl);
     });
 
-    Product::orderBy('id')->get()->each(function (Product $product) use ($nextUrl) {
+    Product::with('variants')->orderBy('id')->get()->each(function (Product $product) use ($nextUrl) {
       $this->attachImages($product, self::PRODUCT_IMAGES, $nextUrl);
+      $this->attachColorImages($product, $nextUrl);
     });
+  }
+
+  /**
+   * Give each color of a product its own two-photo gallery.
+   *
+   * The photo is stored on the variant row (the row that carries the color), so
+   * the same URLs are written to every size of that color. ProductResource
+   * de-duplicates them when it builds the per-color `colors` array, which is why
+   * repeating a photo across sizes never reaches the client twice.
+   *
+   * Rows are inserted in one statement per product, keeping the seeder fast.
+   *
+   * @param  callable(): string  $nextUrl
+   */
+  private function attachColorImages(Product $product, callable $nextUrl): void
+  {
+    $now = now();
+    $rows = [];
+
+    foreach ($product->variants->groupBy('color_en') as $variants) {
+      $urls = [];
+
+      for ($position = 1; $position <= self::COLOR_IMAGES; $position++) {
+        $urls[$position] = $nextUrl();
+      }
+
+      foreach ($variants as $variant) {
+        foreach ($urls as $sortOrder => $url) {
+          $rows[] = [
+            'imageable_type' => $variant->getMorphClass(),
+            'imageable_id' => $variant->id,
+            'image_url' => $url,
+            'sort_order' => $sortOrder,
+            'created_at' => $now,
+            'updated_at' => $now,
+          ];
+        }
+      }
+    }
+
+    if ($rows !== []) {
+      Image::insert($rows);
+    }
   }
 
   /**

@@ -41,9 +41,19 @@ class ProductSeeder extends Seeder
   private const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
 
   /**
-   * Seed the real catalog. Each product gets one variant per color × size;
-   * some quantities are 0 on purpose so the frontend size selector has
-   * disabled/out-of-stock options to render.
+   * Live-shop stock profile: the middle sizes sell, the extremes thin out.
+   *
+   * @var array<string, int>
+   */
+  private const BASE_STOCK = ['XS' => 3, 'S' => 12, 'M' => 18, 'L' => 14, 'XL' => 7];
+
+  /**
+   * Seed the real catalog with storefront-shaped inventory.
+   *
+   * Each product gets 2–3 colors × 5 sizes (never the full palette, so the grid
+   * looks like a real shop rather than a matrix), one sold-out size per color,
+   * healthier stock in the middle sizes, and a +10% extended-size price on XL so
+   * the `variant.price ?? product.price` fallback is exercised by real data.
    */
   public function run(): void
   {
@@ -71,18 +81,50 @@ class ProductSeeder extends Seeder
         continue;
       }
 
-      foreach (ProductVariantFactory::COLORS as $color) {
-        foreach (self::SIZES as $size) {
+      foreach ($this->colorsFor($index) as $colorIndex => $color) {
+        // One size per color is sold out; rotating the target means every size
+        // is buyable in one color and unavailable in another.
+        $soldOutSize = self::SIZES[($index + $colorIndex) % count(self::SIZES)];
+
+        foreach (self::SIZES as $sizeIndex => $size) {
           $product->variants()->create([
             'size' => $size,
             'color_en' => $color['en'],
             'color_ar' => $color['ar'],
             'color_hex' => $color['hex'],
-            'quantity' => fake()->numberBetween(0, 20),
+            // Extended size costs 10% more; every other size falls back to the
+            // product price (null override).
+            'price' => $size === 'XL' ? round($item['price'] * 1.1, 2) : null,
+            'quantity' => $size === $soldOutSize
+              ? 0
+              : self::BASE_STOCK[$size] + (($index + $colorIndex + $sizeIndex) % 4),
+            'sort_order' => $colorIndex * 10 + $sizeIndex,
           ]);
         }
       }
     }
+  }
+
+  /**
+   * Two or three colors per product, rotated through the shared palette so
+   * neighbouring products never offer the exact same set.
+   *
+   * @return array<int, array{en: string, ar: string, hex: string}>
+   */
+  private function colorsFor(int $index): array
+  {
+    $palette = ProductVariantFactory::COLORS;
+    $total = count($palette);
+    $offset = $index % $total;
+    $count = 2 + ($index % 2);
+
+    $colors = [];
+
+    for ($position = 0; $position < $count; $position++) {
+      $colors[] = $palette[($offset + $position) % $total];
+    }
+
+    return $colors;
   }
 
   /**

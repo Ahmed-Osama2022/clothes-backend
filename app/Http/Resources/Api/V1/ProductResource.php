@@ -10,6 +10,10 @@ use Illuminate\Http\Resources\Json\JsonResource;
  * `{field}_{locale}` columns using the `?locale=` query value, falling back to
  * the app locale and then `_en`. Variants and images are only emitted when the
  * controller has eager-loaded them.
+ *
+ * The per-color galleries are NOT part of this payload: they are served by
+ * GET /products/{slug}/colors (ProductColorsResource) only when a client asks
+ * for them, which keeps the product endpoints free of duplicated photos.
  */
 class ProductResource extends JsonResource
 {

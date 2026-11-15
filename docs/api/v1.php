@@ -13,7 +13,7 @@
 return [
   'title' => 'Clothes Shop API',
   'version' => 'v1',
-  'updated_at' => '2026-11-01',
+  'updated_at' => '2026-11-15',
   'base_url' => '/api/v1',
   'description' => 'Read-only JSON catalog API for the bilingual (EN/AR) clothes storefront. '
     . 'Every response is JSON with a top-level "data" key: an object for a single '
@@ -39,6 +39,14 @@ return [
       'name' => 'Money',
       'detail' => 'All prices are decimal(10,2) and returned as strings (e.g. "24.99"), never floats. '
         . 'A variant with a null price falls back to the parent product price.',
+    ],
+    [
+      'name' => 'Colors & images',
+      'detail' => 'A photo is stored on a variant row — the row that carries size + color. /products and '
+        . '/products/{product} return the product\'s own gallery and its variants, but NOT the per-color photos. '
+        . 'Those are opt-in: GET /products/{product}/colors returns one entry per color with its localized name, '
+        . 'hex, sizes (with the variantId used at checkout) and the photos of all of its variants, de-duplicated '
+        . 'by URL. Call it only when you render a swatch/gallery per color.',
     ],
     [
       'name' => 'Timestamps',
@@ -178,9 +186,10 @@ return [
           'method' => 'GET',
           'path' => '/products',
           'summary' => 'List all products',
-          'description' => 'Returns every product ordered by sort_order, then id, with categoryName, images, and '
-            . 'all variants (ordered by sort_order). No filtering, sorting or pagination is implemented yet. '
-            . 'Variant order is only as stable as sort_order, which the seeder leaves at 0.',
+          'description' => 'Returns every product ordered by sort_order, then id, with categoryName, its whole '
+            . 'gallery (images) and all of its variants. Color grouping is not included: call '
+            . '/products/{product}/colors when you need the photos per color. No filtering, sorting or '
+            . 'pagination is implemented yet.',
           'auth' => 'Public',
           'parameters' => [
             [
@@ -188,7 +197,7 @@ return [
               'in' => 'query',
               'type' => 'string (en | ar)',
               'required' => false,
-              'description' => 'Language for title/description. Defaults to the application locale.',
+              'description' => 'Language for title/description and variant colors. Defaults to the application locale.',
             ],
           ],
           'responses' => [
@@ -209,6 +218,7 @@ return [
                     'categoryName' => 'Signature Collection',
                     'images' => [
                       ['id' => 7, 'url' => 'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=900&h=1200&q=80', 'sortOrder' => 1, 'createdAt' => '2026-11-01T20:30:00+02:00', 'updatedAt' => '2026-11-01T20:30:00+02:00'],
+                      ['id' => 8, 'url' => 'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&w=900&h=1200&q=80', 'sortOrder' => 2, 'createdAt' => '2026-11-01T20:30:00+02:00', 'updatedAt' => '2026-11-01T20:30:00+02:00'],
                     ],
                     'variants' => [
                       [
@@ -218,20 +228,20 @@ return [
                         'colorHex' => '#FFFFFF',
                         'sku' => 'CLASSIC-WHITE-TEE-XS-WHITE',
                         'price' => null,
-                        'quantity' => 11,
+                        'quantity' => 3,
                         'isActive' => true,
                         'sortOrder' => 0,
                       ],
                       [
-                        'id' => 6,
-                        'size' => 'XS',
-                        'color' => 'Black',
-                        'colorHex' => '#111111',
-                        'sku' => 'CLASSIC-WHITE-TEE-XS-BLACK',
+                        'id' => 2,
+                        'size' => 'S',
+                        'color' => 'White',
+                        'colorHex' => '#FFFFFF',
+                        'sku' => 'CLASSIC-WHITE-TEE-S-WHITE',
                         'price' => null,
-                        'quantity' => 19,
+                        'quantity' => 12,
                         'isActive' => true,
-                        'sortOrder' => 0,
+                        'sortOrder' => 1,
                       ],
                     ],
                     'createdAt' => '2026-10-21T00:59:40+03:00',
@@ -246,9 +256,10 @@ return [
           'method' => 'GET',
           'path' => '/products/{product}',
           'summary' => 'Show one product by slug',
-          'description' => 'Returns a single product with its categoryName, images, and every variant. '
-            . 'This is the endpoint the product page uses for the size/color selector; quantity per variant '
-            . 'is the available stock (0 = sold out).',
+          'description' => 'Returns a single product with its categoryName, its whole gallery (images) and every '
+            . 'variant (size, color, sku, price, stock). This is the endpoint for the product page header and the '
+            . 'size/color selector. The photos of the variants are NOT part of this payload — request '
+            . '/products/{product}/colors for those.',
           'auth' => 'Public',
           'parameters' => [
             [
@@ -263,7 +274,7 @@ return [
               'in' => 'query',
               'type' => 'string (en | ar)',
               'required' => false,
-              'description' => 'Language for title/description. Defaults to the application locale.',
+              'description' => 'Language for title/description and variant colors. Defaults to the application locale.',
             ],
           ],
           'responses' => [
@@ -283,6 +294,8 @@ return [
                   'categoryName' => 'Signature Collection',
                   'images' => [
                     ['id' => 7, 'url' => 'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=900&h=1200&q=80', 'sortOrder' => 1, 'createdAt' => '2026-11-01T20:30:00+02:00', 'updatedAt' => '2026-11-01T20:30:00+02:00'],
+                    ['id' => 8, 'url' => 'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&w=900&h=1200&q=80', 'sortOrder' => 2, 'createdAt' => '2026-11-01T20:30:00+02:00', 'updatedAt' => '2026-11-01T20:30:00+02:00'],
+                    ['id' => 9, 'url' => 'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=900&h=1200&q=80', 'sortOrder' => 3, 'createdAt' => '2026-11-01T20:30:00+02:00', 'updatedAt' => '2026-11-01T20:30:00+02:00'],
                   ],
                   'variants' => [
                     [
@@ -292,24 +305,85 @@ return [
                       'colorHex' => '#FFFFFF',
                       'sku' => 'CLASSIC-WHITE-TEE-XS-WHITE',
                       'price' => null,
-                      'quantity' => 11,
+                      'quantity' => 3,
                       'isActive' => true,
                       'sortOrder' => 0,
                     ],
                     [
-                      'id' => 5,
-                      'size' => 'XS',
-                      'color' => 'Beige',
-                      'colorHex' => '#F5F5DC',
-                      'sku' => 'CLASSIC-WHITE-TEE-XS-BEIGE',
+                      'id' => 2,
+                      'size' => 'S',
+                      'color' => 'White',
+                      'colorHex' => '#FFFFFF',
+                      'sku' => 'CLASSIC-WHITE-TEE-S-WHITE',
                       'price' => null,
-                      'quantity' => 0,
+                      'quantity' => 12,
                       'isActive' => true,
-                      'sortOrder' => 0,
+                      'sortOrder' => 1,
                     ],
                   ],
                   'createdAt' => '2026-10-21T00:59:40+03:00',
                   'updatedAt' => '2026-10-21T00:59:40+03:00',
+                ],
+              ],
+            ],
+            [
+              'status' => 404,
+              'description' => 'No product with that slug.',
+              'example' => [
+                'message' => 'Product (unknown-slug) not found, try to refresh the product list or use the correct slug name.',
+                'status' => 404,
+              ],
+            ],
+          ],
+        ],
+        [
+          'method' => 'GET',
+          'path' => '/products/{product}/colors',
+          'summary' => 'Show the photos of a product grouped by color',
+          'description' => 'Opt-in color payload: one entry per color, ordered as the variants are ordered. Each '
+            . 'entry carries the localized color name, its hex, its sizes (with the variantId used at checkout) and '
+            . 'the photos stored on all of its variants, de-duplicated by URL — so a color returns its gallery once '
+            . 'instead of once per size. Products without variants answer with an empty array.',
+          'auth' => 'Public',
+          'parameters' => [
+            [
+              'name' => 'product',
+              'in' => 'path',
+              'type' => 'string',
+              'required' => true,
+              'description' => 'Product slug, e.g. classic-white-tee.',
+            ],
+            [
+              'name' => 'lang',
+              'in' => 'query',
+              'type' => 'string (en | ar)',
+              'required' => false,
+              'description' => 'Language for the color names. Defaults to the application locale.',
+            ],
+          ],
+          'responses' => [
+            [
+              'status' => 200,
+              'description' => 'Every color of the product (truncated to one color here).',
+              'example' => [
+                'data' => [
+                  [
+                    'key' => 'white',
+                    'name' => 'White',
+                    'colorHex' => '#FFFFFF',
+                    'inStock' => true,
+                    'images' => [
+                      ['id' => 61, 'url' => 'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=900&h=1200&q=80', 'sortOrder' => 1, 'createdAt' => '2026-11-15T10:00:00+02:00', 'updatedAt' => '2026-11-15T10:00:00+02:00'],
+                      ['id' => 62, 'url' => 'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&w=900&h=1200&q=80', 'sortOrder' => 2, 'createdAt' => '2026-11-15T10:00:00+02:00', 'updatedAt' => '2026-11-15T10:00:00+02:00'],
+                    ],
+                    'sizes' => [
+                      ['variantId' => 1, 'size' => 'XS', 'sku' => 'CLASSIC-WHITE-TEE-XS-WHITE', 'price' => null, 'quantity' => 3, 'isActive' => true],
+                      ['variantId' => 2, 'size' => 'S', 'sku' => 'CLASSIC-WHITE-TEE-S-WHITE', 'price' => null, 'quantity' => 12, 'isActive' => true],
+                      ['variantId' => 3, 'size' => 'M', 'sku' => 'CLASSIC-WHITE-TEE-M-WHITE', 'price' => null, 'quantity' => 18, 'isActive' => true],
+                      ['variantId' => 4, 'size' => 'L', 'sku' => 'CLASSIC-WHITE-TEE-L-WHITE', 'price' => null, 'quantity' => 14, 'isActive' => true],
+                      ['variantId' => 5, 'size' => 'XL', 'sku' => 'CLASSIC-WHITE-TEE-XL-WHITE', 'price' => '27.49', 'quantity' => 7, 'isActive' => true],
+                    ],
+                  ],
                 ],
               ],
             ],

@@ -415,16 +415,101 @@ same way (`items` → "عناصر الطلب"). `php artisan test` → 31 passed
 
 ---
 
+## Session 8 — Photos on colors (variant images + derived `colors[]`)
+
+### 1. The problem
+`images` is polymorphic and listed `ProductVariant` as an owner, `ProductVariant::images()`
+existed, and `ProductVariantResource` already emitted `images` — but the controllers
+only eager-loaded `variants` (not `variants.images`) and the seeder attached photos to
+categories and products only. So the admin's future "photo for a color" had nowhere
+to appear.
+
+### 2. Decision — per-variant storage, no migration
+A color is not its own row; it is the group of variants sharing `color_en`. A photo
+still attaches to a variant (the row that carries size + color), so:
+- `ProductController@index/show` now eager-load `variants.images`;
+- `ProductResource` emits a **derived** `colors` array (nothing stored): one entry per
+  color with `key`, localized `name`, `colorHex`, `inStock`, `sizes`
+  (`variantId`, `size`, `sku`, `price`, `quantity`, `isActive`) and `images` gathered
+  from all of that color's variants, de-duplicated by URL and ordered by `sort_order`;
+- `ProductVariantResource` keeps the per-variant `images` (now actually populated).
+Images are read only from loaded relations, so building `colors` can never trigger an N+1.
+
+### 3. Seeders/factories shaped like a live shop
+- `ProductSeeder`: 2–3 colors per product (rotated through the palette, not the full
+  matrix), one sold-out size per color, a stock curve (`XS 3 … M 18 … XL 7`), and a
+  +10% price override on XL so `variant.price ?? product.price` is exercised.
+- `ProductVariantFactory`: palette grew to 8 colors (Grey/Olive/Burgundy/Sand added)
+  and gained `color('White')`, `outOfStock()` and `withStock(3)` states.
+- `ImageSeeder`: two photos per category, three per product, and **two per color**
+  written to every size row of that color (one bulk insert per product).
+Result after `migrate:fresh --seed`: 225 variants, 512 images
+(6 category + 54 product + 450 color), 45 sold-out variants, 45 XL price overrides.
+
+### 4. Bug fixed on the way
+The committed catch-all `$exceptions->render(Throwable …)` in `bootstrap/app.php` was
+registered first and swallowed the specific handlers: `AuthenticationException`
+answered `500 {"success":false,…}` and `ValidationException` lost its 422 body. It now
+returns `null` for those two, so the 401 (`{message,status}`) and 422
+(`{message,errors}`) responses are back. 7 order tests that were red are green again.
+
+### 5. Docs + tests
+`docs/api/v1.php`: new "Colors & images" convention, both product endpoints describe
+`colors`, examples show variant images and the color gallery. `DATABASE.md` and
+`API_DESIGN.md` updated with the new seed counts and the grouping rule.
+`tests/Feature/ProductEndpointTest.php` (6 tests) pins grouping, de-duplication,
+per-variant images, `?lang=ar` color names, the empty-variants case and the 404 body.
+`php artisan test` → 37 passed / 155 assertions.
+
+---
+
+## Session 9 — Color galleries moved to their own endpoint
+
+### 1. Product endpoints back to gallery + variants
+`GET /products` and `GET /products/{slug}` no longer carry the derived `colors`
+array. They return the product, its **own** `images[]` and its `variants[]` (the
+variant resource emits `images` only when loaded, and the controllers no longer
+load them, so variants stay lean). Controllers are back to
+`with(['images', 'variants'])` / `with(['category', 'images', 'variants'])`.
+
+### 2. New route — `GET /api/v1/products/{product}/colors`
+`ProductController@colors` loads `variants.images` and returns
+`ProductColorsResource`: a list of colors (`key`, localized `name`, `colorHex`,
+`inStock`, `sizes[]` with `variantId`, and `images[]` de-duplicated by URL).
+The grouping logic moved out of `ProductResource` into that resource, so it now
+has exactly one consumer and one job. Same explicit 404 payload as `show()`.
+Route registered next to the resource: `api.v1.products.colors`.
+
+### 3. Demand-driven payload
+A client that only needs the product header/gallery/sizes pays for 3 product
+photos + 10 variants; only a client rendering a color gallery pays for the 2
+photos per color. Seeder/factory data needed no change — the photos were already
+written per color (`ImageSeeder`) and the palette/states from Session 8 still apply.
+
+### 4. Docs + tests
+`docs/api/v1.php`: products list/detail examples are gallery + variants again, a
+new "Show the photos of a product grouped by color" endpoint is documented (params,
+200 example, 404), and the "Colors & images" convention explains the opt-in call.
+`API_DESIGN.md` updated. `ProductEndpointTest` now covers: `/colors` grouping and
+de-duplication, `?lang=ar` color names, product payload has images + variants and
+no `colors`/variant `images`, empty `/colors` for variant-less products, and the
+404 body on both routes. `php artisan test` → 37 passed / 162 assertions.
+
+---
+
 ## Open items / next steps
 - Apply soft deletes to `Category` and `Product` (step 6) — not done yet.
 - `GET /me/orders` (customer order history) and `POST /orders/{order}/cancel`
   (owner, `pending`/`processing` only) — documented as planned.
 - Per-variant stock endpoint (`GET /products/{id}/stock` → `{product_id, sizes[]}`)
   and an aggregated `/api/home` feed — still missing.
-- Seed the real catalog: the handoff's 18 products + exact Arabic strings still
-  need to replace the factory-generated demo data.
+- Admin photo upload endpoint (writes the photo to every variant of the chosen color)
+  — not built yet; the storage/response side is ready.
 - `reviews`, `promo`, `testimonials` tables/seeders not created yet.
 - Pending decision: rename the About CMS model `Page` → `About` (tables are
   migrated now, so it needs a migration/rename step).
 - Order/catalog 404 and 409 messages (`OrderController`, `OrderConflictException`)
   are still hard-coded English; they do not follow `?lang` yet.
+- `bootstrap/app.php` now returns `{success:false,message,status}` for generic API
+  errors while the documented 401/404 bodies stay `{message,status}` — the two
+  envelopes should be reconciled (docs follow the latter).
