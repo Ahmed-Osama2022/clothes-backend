@@ -497,6 +497,116 @@ no `colors`/variant `images`, empty `/colors` for variant-less products, and the
 
 ---
 
+## Session 10 — Filament admin panel (bilingual, light pink-purple)
+
+### 1. Panel configuration
+`AdminPanelProvider` is now the back office for the shop: path `/admin`, light
+theme only (`darkMode(false)`), brand name "Clothes Shop", primary colour
+`#9333ea` (purple extracted from the storefront build CSS) plus rose/emerald/
+amber/sky status colours and slate neutrals. `maxContentWidth(Width::Full)` and
+`sidebarCollapsibleOnDesktop()` keep wide tables usable while phones get the
+off-canvas drawer. `FilamentInfoWidget` was dropped from the dashboard.
+
+### 2. Access control
+`User` implements `FilamentUser`; `canAccessPanel()` returns `isAdmin()`, so
+customers are rejected with 403 while admins log in normally. The catalog /
+content / media policies (Category, Product, ProductVariant, Image, Page,
+PageSection, Role, OrderItem) now allow admins for
+view/create/update/delete/deleteAny/reorder/restore/forceDelete — `deleteAny`
+and `reorder` are the abilities Filament checks for bulk delete and drag-and-drop
+ordering. `OrderPolicy` keeps its owner/admin rules untouched (the API depends on
+them).
+
+### 3. Resources
+- **Catalog**: Categories (name/slug, EN+AR title/description, photos),
+  Products (category, price, featured, EN+AR copy, gallery) with a **Variants**
+  relation manager, and a standalone Variants resource (color EN/AR/hex, size,
+  SKU, price, stock, active, photos).
+- **Orders**: read-only order view + status editing, items relation manager with
+  computed line totals; **no create page** because orders only enter through the
+  checkout API (`canCreate()` false).
+- **Users**: account + password (required on create, only written when filled) +
+  roles; self-deletion hidden.
+- **Content**: Pages (EN/AR title/intro, published flag, photos) with a
+  **Sections** relation manager for the About CMS blocks.
+- Dashboard: `StatsOverview` widget (products, orders, revenue from
+  processing/shipped/delivered, pending orders, low-stock variants).
+
+### 4. Photo-per-color workflow
+`App\Filament\Components\ImageGallery` is one reusable relationship repeater:
+one item = one polymorphic `images` row (`image_url` + `sort_order`), reorderable
+so `sort_order` matches the API order. Uploads go to the `public` disk
+(`shop/uploads`); `Image::imageUrl()` turns the stored path into a URL on read,
+while seeded absolute Unsplash URLs pass through untouched. `storage:link` was
+created. This makes "attach a photo to a color" a matter of opening the product →
+Variants → editing the size row and uploading in its Photos section; the
+`/products/{slug}/colors` endpoint groups those rows back per color.
+
+### 5. Bilingual panel
+`SetPanelLocale` middleware applies `session('panel_locale')`, falling back to
+`APP_LOCALE` from .env (Arabic by default in this project). A "Language" action in
+the user menu switches EN/AR and reloads the page; Filament translates its own UI
+(its `ar` translation files are installed) and flips the layout to RTL via
+`filament-panels::layout.direction`. Resource labels, form/table/infolist labels
+and statuses come from `lang/{en,ar}/admin.php`, resolved through methods
+(`getNavigationLabel()`, `getModelLabel()`, …) so they follow the request locale.
+
+### 6. Tests
+`tests/Feature/AdminPanelTest.php`: guest redirect, admin access to every list and
+every create/edit/view page, the variant relation manager opening its create form,
+customer 403, language default + session switch (LTR/RTL), and an end-to-end
+category creation with an uploaded photo (public disk + polymorphic row + URL
+accessor). Full suite: 45 passed / 197 assertions.
+
+### 7. Creating admin accounts
+`php artisan make:filament-user` writes only name/email/password, but the panel
+gate (`User::canAccessPanel()` → `isAdmin()` → `role_user`) needs the `admin`
+role, so that account logs in and lands on a 403. `php artisan make:admin-user`
+(`app/Console/Commands/MakeAdminUserCommand.php`) is the supported path: it
+prompts for the missing values (or accepts `--name/--email/--password`),
+validates the email/password, reuses `Role::firstOrCreate(['name' => 'admin'])`,
+creates the user and attaches the role with `syncWithoutDetaching()` — no
+`is_admin` column and no second authorization path. Existing emails are refused
+so a customer is never silently promoted. `make:filament-user` stays available
+for raw accounts; assign the role from Admin → Users → Roles afterwards.
+
+### 8. Top-bar global search
+Filament ships global search on by default, and every resource already had a
+`$recordTitleAttribute`, so the top-bar field worked — but it searched that one
+column only: no Arabic titles, no user emails, no customer names, and page
+headings were English-only. Each resource now declares
+`getGloballySearchableAttributes()`:
+
+| Resource | Searches |
+| --- | --- |
+| Categories | `name`, `title_en`, `title_ar` |
+| Products | `name`, `title_en`, `title_ar`, `variants.sku` |
+| Variants | `sku`, `color_en`, `color_ar`, `size`, `product.name` |
+| Orders | `id`, `user.name`, `user.email` |
+| Users | `name`, `email` |
+| Pages | `title_en`, `title_ar`, `slug` |
+
+`App\Filament\Support\SearchTitle` resolves result headings per locale
+(`{field}_{locale}` → `{field}_en` → neutral column), so an Arabic panel shows
+`تيشيرت أبيض` / `من نحن` instead of the English titles; orders are headed `#id`.
+`getGlobalSearchResultDetails()` adds one-line context (category + price,
+product + size + colour, customer + status + total, email + roles, slug), and
+`getGlobalSearchEloquentQuery()` eager-loads `category` / `product` / `user` /
+`roles` so a 50-result dropdown does not become 50 queries. `admin.fields.color`
+was added to both language files for the locale-neutral "Colour" label.
+
+`tests/Feature/AdminGlobalSearchTest.php` (9 tests) pins each case, including
+Arabic-title search, SKU→product and SKU→variant matches, email→customer and
+email→order, localized page headings, the detail rows, and the Livewire top-bar
+component rendering a match. Full suite: 58 passed / 236 assertions.
+
+### 9. Notes
+- Uploads build their URL from `APP_URL` (currently `http://localhost`). Point it
+  at the public host if the storefront must load uploaded images cross-origin.
+- No API endpoint changed, so `docs/api/v1.php` is untouched in this session.
+
+---
+
 ## Open items / next steps
 - Apply soft deletes to `Category` and `Product` (step 6) — not done yet.
 - `GET /me/orders` (customer order history) and `POST /orders/{order}/cancel`

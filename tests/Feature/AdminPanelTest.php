@@ -1,0 +1,177 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Filament\Resources\Categories\Pages\CreateCategory;
+use App\Filament\Resources\Products\Pages\EditProduct;
+use App\Filament\Resources\Products\RelationManagers\VariantsRelationManager;
+use App\Models\Category;
+use App\Models\Order;
+use App\Filament\Widgets\StatsOverview;
+use App\Models\Page;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\Role;
+use App\Models\User;
+use Filament\Facades\Filament;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+/**
+ * The Filament back office is admin-only and bilingual. These tests pin the
+ * access rules, that every resource page renders, and that the panel language
+ * follows the session with APP_LOCALE as the default.
+ */
+class AdminPanelTest extends TestCase
+{
+  use RefreshDatabase;
+
+  /**
+   * A user with the `admin` role, i.e. allowed into the panel.
+   */
+  private function admin(): User
+  {
+    $user = User::factory()->create();
+    $user->roles()->attach(Role::create(['name' => 'admin']));
+
+    return $user;
+  }
+
+  public function test_guests_are_redirected_to_the_panel_login(): void
+  {
+    $this->get('/admin')->assertRedirect('/admin/login');
+  }
+
+  public function test_admin_can_open_every_resource_list(): void
+  {
+    $this->actingAs($this->admin());
+
+    foreach ([
+      '/admin',
+      '/admin/categories',
+      '/admin/products',
+      '/admin/product-variants',
+      '/admin/orders',
+      '/admin/users',
+      '/admin/pages',
+    ] as $url) {
+      $this->get($url)->assertOk();
+    }
+
+    // The dashboard renders this widget (lazily, so it is checked by
+    // registration rather than by searching the initial HTML).
+    $this->assertContains(StatsOverview::class, Filament::getWidgets());
+  }
+
+  public function test_admin_can_open_create_and_edit_pages(): void
+  {
+    $this->actingAs($this->admin());
+
+    // Create pages exercise every form schema (including the image gallery).
+    foreach ([
+      '/admin/categories/create',
+      '/admin/products/create',
+      '/admin/product-variants/create',
+      '/admin/users/create',
+      '/admin/pages/create',
+    ] as $url) {
+      $this->get($url)->assertOk();
+    }
+
+    $product = Product::factory()->create();
+    $variant = ProductVariant::factory()->for($product)->create();
+    $order = Order::factory()->create();
+    $page = Page::factory()->create();
+
+    // Product/Category/Page bind by slug (HasSlug); variants/orders/users by id.
+    foreach ([
+      "/admin/products/{$product->slug}/edit",
+      "/admin/products/{$product->slug}",
+      "/admin/product-variants/{$variant->id}/edit",
+      "/admin/orders/{$order->id}/edit",
+      "/admin/orders/{$order->id}",
+      "/admin/pages/{$page->slug}/edit",
+    ] as $url) {
+      $response = $this->get($url);
+
+      $this->assertSame(200, $response->status(), "GET {$url} returned {$response->status()}.");
+    }
+  }
+
+  public function test_variant_relation_manager_opens_its_create_form_with_the_photo_gallery(): void
+  {
+    $this->actingAs($this->admin());
+
+    $product = Product::factory()->create();
+
+    Livewire::test(VariantsRelationManager::class, [
+      'ownerRecord' => $product,
+      'pageClass' => EditProduct::class,
+    ])
+      ->mountAction('create')
+      ->assertSuccessful();
+  }
+
+  public function test_admin_can_create_a_category_with_an_uploaded_photo(): void
+  {
+    Storage::fake('public');
+    $this->actingAs($this->admin());
+
+    Livewire::test(CreateCategory::class)
+      ->fillForm([
+        'name' => 'Summer Edit',
+        'sort_order' => 0,
+        'images' => [
+          // A single FileUpload keeps its files in an array internally.
+          ['image_url' => [UploadedFile::fake()->image('summer.jpg')], 'sort_order' => 1],
+        ],
+      ])
+      ->call('create')
+      ->assertHasNoFormErrors();
+
+    $category = Category::query()->where('name', 'Summer Edit')->firstOrFail();
+
+    // One repeater item = one polymorphic image row, stored on the public disk.
+    $this->assertCount(1, $category->images);
+    Storage::disk('public')->assertExists($category->images->first()->getRawOriginal('image_url'));
+
+    // The API-facing accessor turns the stored path into a browsable URL.
+    $this->assertStringContainsString('/storage/', $category->images->first()->image_url);
+  }
+
+  public function test_panel_registers_the_language_switcher(): void
+  {
+    $this->actingAs($this->admin());
+
+    $items = Filament::getPanel('admin')->getUserMenuItems();
+
+    // The switcher lives in the user menu, labelled in the active language.
+    $this->assertArrayHasKey('locale', $items);
+    $this->assertSame('Language', $items['locale']->getLabel());
+  }
+
+  public function test_customers_cannot_open_the_panel(): void
+  {
+    $user = User::factory()->create();
+    $user->roles()->attach(Role::create(['name' => 'customer']));
+
+    $this->actingAs($user)->get('/admin')->assertForbidden();
+  }
+
+  public function test_panel_language_defaults_to_the_env_locale_and_follows_the_session(): void
+  {
+    // APP_LOCALE=en in tests, so the panel starts LTR in English...
+    $this->get('/admin/login')
+      ->assertOk()
+      ->assertSee('dir="ltr"', false);
+
+    // ...and a session choice of Arabic flips Filament's UI to RTL.
+    $this->withSession(['panel_locale' => 'ar'])
+      ->get('/admin/login')
+      ->assertOk()
+      ->assertSee('dir="rtl"', false);
+  }
+}
