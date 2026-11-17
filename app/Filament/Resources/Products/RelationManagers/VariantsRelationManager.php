@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Products\RelationManagers;
 
 use App\Filament\Resources\ProductVariants\Schemas\ProductVariantForm;
+use App\Filament\Support\Money;
 use App\Models\ProductVariant;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
@@ -58,7 +59,7 @@ class VariantsRelationManager extends RelationManager
           ->copyable(),
         TextColumn::make('price')
           ->label(__('admin.fields.price'))
-          ->money('USD')
+          ->formatStateUsing(fn ($state): ?string => Money::format($state))
           ->placeholder('-'),
         TextColumn::make('quantity')
           ->label(__('admin.fields.quantity'))

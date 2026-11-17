@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Products\Schemas;
 
 use App\Filament\Components\ImageGallery;
+use App\Filament\Support\Money;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -53,7 +54,7 @@ class ProductForm
               ->label(__('admin.fields.price'))
               ->numeric()
               ->minValue(0)
-              ->prefix('$')
+              ->prefix(Money::symbol())
               ->required(),
             TextInput::make('sort_order')
               ->label(__('admin.fields.sort_order'))

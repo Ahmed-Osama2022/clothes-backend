@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ProductVariants\Tables;
 
+use App\Filament\Support\Money;
 use App\Models\ProductVariant;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -45,7 +46,7 @@ class ProductVariantsTable
           ->copyable(),
         TextColumn::make('price')
           ->label(__('admin.fields.price'))
-          ->money('USD')
+          ->formatStateUsing(fn ($state): ?string => Money::format($state))
           ->placeholder('-')
           ->sortable(),
         TextColumn::make('quantity')

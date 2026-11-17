@@ -12,6 +12,9 @@ return [
   'language_en' => 'English',
   'language_ar' => 'العربية',
 
+  // Shown in front of every amount (forms, tables, dashboard, search results).
+  'currency' => 'L.E',
+
   'groups' => [
     'catalog' => 'Catalog',
     'orders' => 'Orders',

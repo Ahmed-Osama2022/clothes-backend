@@ -600,7 +600,23 @@ Arabic-title search, SKU→product and SKU→variant matches, email→customer a
 email→order, localized page headings, the detail rows, and the Livewire top-bar
 component rendering a match. Full suite: 58 passed / 236 assertions.
 
-### 9. Notes
+### 9. Egyptian pound in the panel
+Prices were rendered with `.money('USD')` (ISO-code formatting) and a literal
+`$` prefix, so the back office showed dollars. `App\Filament\Support\Money`
+centralizes it: `Money::symbol()` returns `__('admin.currency')` — **L.E** in
+English, **جنية مصري** in Arabic — and `Money::format($amount)` renders
+`<symbol> 1,234.50`, returning `null` for a blank amount so existing `-`
+placeholders still apply. Every money surface now goes through it: product,
+variant and order tables, the variants/items relation managers, the four
+infolists, the product/variant price inputs and the order-total field (as a
+form prefix) and the dashboard revenue stat. Global-search detail rows and
+status totals use the same helper, so no `$` or `USD` remains in `app/Filament`.
+
+`tests/Feature/AdminCurrencyTest.php` pins the helper in both locales, the
+null/blank behaviour, and that `/admin/products` renders `L.E 24.99` in English
+and `جنية مصري 24.99` when `panel_locale` is `ar`.
+
+### 10. Notes
 - Uploads build their URL from `APP_URL` (currently `http://localhost`). Point it
   at the public host if the storefront must load uploaded images cross-origin.
 - No API endpoint changed, so `docs/api/v1.php` is untouched in this session.

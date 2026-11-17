@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use App\Filament\Support\Money;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -33,7 +34,7 @@ class StatsOverview extends StatsOverviewWidget
         ->icon('heroicon-o-clipboard-document-list')
         ->color('info'),
 
-      Stat::make(__('admin.stats.revenue'), '$' . number_format((float) $revenue, 2))
+      Stat::make(__('admin.stats.revenue'), Money::format($revenue) ?? '-')
         ->description(__('admin.stats.description.revenue'))
         ->icon('heroicon-o-banknotes')
         ->color('success'),

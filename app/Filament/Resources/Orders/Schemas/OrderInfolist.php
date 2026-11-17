@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Orders\Schemas;
 
+use App\Filament\Support\Money;
 use App\Models\Order;
 use App\Models\OrderItem;
 use Filament\Infolists\Components\RepeatableEntry;
@@ -39,7 +40,7 @@ class OrderInfolist
               }),
             TextEntry::make('total_amount')
               ->label(__('admin.fields.total_amount'))
-              ->money('USD'),
+              ->formatStateUsing(fn ($state): ?string => Money::format($state)),
             TextEntry::make('created_at')
               ->label(__('admin.fields.created_at'))
               ->dateTime(),
@@ -65,11 +66,11 @@ class OrderInfolist
                   ->numeric(),
                 TextEntry::make('unit_price')
                   ->label(__('admin.fields.price'))
-                  ->money('USD'),
+                  ->formatStateUsing(fn ($state): ?string => Money::format($state)),
                 TextEntry::make('subtotal')
                   ->label(__('admin.fields.total_amount'))
                   ->state(fn (OrderItem $record): float => (float) $record->unit_price * $record->quantity)
-                  ->money('USD'),
+                  ->formatStateUsing(fn ($state): ?string => Money::format($state)),
               ])
               ->columns(['default' => 1, 'md' => 3, 'xl' => 5]),
           ]),

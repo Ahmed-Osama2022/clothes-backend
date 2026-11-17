@@ -10,6 +10,7 @@ use App\Filament\Resources\Products\RelationManagers\VariantsRelationManager;
 use App\Filament\Resources\Products\Schemas\ProductForm;
 use App\Filament\Resources\Products\Schemas\ProductInfolist;
 use App\Filament\Resources\Products\Tables\ProductsTable;
+use App\Filament\Support\Money;
 use App\Filament\Support\SearchTitle;
 use App\Models\Product;
 use BackedEnum;
@@ -88,7 +89,7 @@ class ProductResource extends Resource
   {
     return [
       __('admin.fields.category') => (string) ($record->category?->name ?? '-'),
-      __('admin.fields.price') => '$' . number_format((float) $record->price, 2),
+      __('admin.fields.price') => Money::format($record->price) ?? '-',
     ];
   }
 

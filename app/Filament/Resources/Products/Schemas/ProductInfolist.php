@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Products\Schemas;
 
+use App\Filament\Support\Money;
 use Filament\Infolists\Components\ColorEntry;
 use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\ImageEntry;
@@ -31,7 +32,7 @@ class ProductInfolist
               ->label(__('admin.fields.slug')),
             TextEntry::make('price')
               ->label(__('admin.fields.price'))
-              ->money('USD'),
+              ->formatStateUsing(fn ($state): ?string => Money::format($state)),
             IconEntry::make('is_featured')
               ->label(__('admin.fields.is_featured'))
               ->boolean(),
@@ -96,7 +97,7 @@ class ProductInfolist
                   ->copyable(),
                 TextEntry::make('price')
                   ->label(__('admin.fields.price'))
-                  ->money('USD')
+                  ->formatStateUsing(fn ($state): ?string => Money::format($state))
                   ->placeholder('-'),
                 TextEntry::make('quantity')
                   ->label(__('admin.fields.quantity'))

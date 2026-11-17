@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Orders\Tables;
 
+use App\Filament\Support\Money;
 use App\Models\Order;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -49,7 +50,7 @@ class OrdersTable
           ->badge(),
         TextColumn::make('total_amount')
           ->label(__('admin.fields.total_amount'))
-          ->money('USD')
+          ->formatStateUsing(fn ($state): ?string => Money::format($state))
           ->sortable(),
         TextColumn::make('created_at')
           ->label(__('admin.fields.created_at'))

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Orders\Schemas;
 
+use App\Filament\Support\Money;
 use App\Models\Order;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -35,7 +36,7 @@ class OrderForm
             TextInput::make('total_amount')
               ->label(__('admin.fields.total_amount'))
               ->numeric()
-              ->prefix('$')
+              ->prefix(Money::symbol())
               ->disabled()
               ->dehydrated(false),
           ])

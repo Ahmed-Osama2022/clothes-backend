@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ProductVariants\Schemas;
 
+use App\Filament\Support\Money;
 use Filament\Infolists\Components\ColorEntry;
 use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\ImageEntry;
@@ -42,7 +43,7 @@ class ProductVariantInfolist
               ->copyable(),
             TextEntry::make('price')
               ->label(__('admin.fields.price'))
-              ->money('USD')
+              ->formatStateUsing(fn ($state): ?string => Money::format($state))
               ->placeholder('-'),
             TextEntry::make('quantity')
               ->label(__('admin.fields.quantity'))

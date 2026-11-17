@@ -9,6 +9,7 @@ use App\Filament\Resources\Orders\RelationManagers\ItemsRelationManager;
 use App\Filament\Resources\Orders\Schemas\OrderForm;
 use App\Filament\Resources\Orders\Schemas\OrderInfolist;
 use App\Filament\Resources\Orders\Tables\OrdersTable;
+use App\Filament\Support\Money;
 use App\Models\Order;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -95,7 +96,7 @@ class OrderResource extends Resource
     return [
       __('admin.fields.customer') => (string) ($record->user?->name ?? '-'),
       __('admin.fields.status') => __('admin.statuses.' . $record->status),
-      __('admin.fields.total_amount') => '$' . number_format((float) $record->total_amount, 2),
+      __('admin.fields.total_amount') => Money::format($record->total_amount) ?? '-',
     ];
   }
 

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\ProductVariants\Schemas;
 
 use App\Filament\Components\ImageGallery;
+use App\Filament\Support\Money;
 use Filament\Forms\Components\ColorPicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -70,7 +71,7 @@ class ProductVariantForm
             ->helperText(__('admin.helpers.price'))
             ->numeric()
             ->minValue(0)
-            ->prefix('$'),
+            ->prefix(Money::symbol()),
           TextInput::make('quantity')
             ->label(__('admin.fields.quantity'))
             ->numeric()

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Orders\RelationManagers;
 
+use App\Filament\Support\Money;
 use App\Models\OrderItem;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
@@ -43,11 +44,11 @@ class ItemsRelationManager extends RelationManager
           ->numeric(),
         TextColumn::make('unit_price')
           ->label(__('admin.fields.price'))
-          ->money('USD'),
+          ->formatStateUsing(fn ($state): ?string => Money::format($state)),
         TextColumn::make('subtotal')
           ->label(__('admin.fields.total_amount'))
           ->state(fn (OrderItem $record): float => (float) $record->unit_price * $record->quantity)
-          ->money('USD'),
+          ->formatStateUsing(fn ($state): ?string => Money::format($state)),
       ])
       ->emptyStateHeading(__('admin.empty.items'))
       // No header/record actions: the lines are immutable.

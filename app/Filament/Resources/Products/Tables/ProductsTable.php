@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Products\Tables;
 
+use App\Filament\Support\Money;
 use App\Models\Product;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -46,7 +47,7 @@ class ProductsTable
           ->sortable(),
         TextColumn::make('price')
           ->label(__('admin.fields.price'))
-          ->money('USD')
+          ->formatStateUsing(fn ($state): ?string => Money::format($state))
           ->sortable(),
         TextColumn::make('variants_count')
           ->label(__('admin.fields.variants_count'))
