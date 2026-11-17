@@ -41,7 +41,7 @@ class AdminPanelProvider extends PanelProvider
       ->login()
       ->brandName('Clothes Shop')
       // Light theme only, matching the storefront.
-      ->darkMode(false)
+      ->darkMode(true)
       ->colors([
         // Anchor colours extracted from the storefront build CSS.
         'primary' => Color::hex('#9333ea'),
