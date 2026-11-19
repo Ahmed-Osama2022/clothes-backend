@@ -201,6 +201,10 @@ return [
       'string' => 'The device name must be text.',
       'max' => 'The device name may not be longer than 100 characters.',
     ],
+    'shipping_zone_id' => [
+      'required' => 'Please choose a delivery zone.',
+      'exists' => 'The selected delivery zone is not available. Refresh the checkout and pick another one.',
+    ],
   ],
 
   /*

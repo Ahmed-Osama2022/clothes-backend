@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Order;
+use App\Models\ShippingZone;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 
@@ -14,9 +15,10 @@ class OrderSeeder extends Seeder
    * the past year. Older orders have naturally progressed further through the
    * lifecycle while recent ones are still in progress.
    *
-   * Every order is attached to a customer (orders.user_id is NOT NULL).
-   * Idempotent: a customer who already has orders is skipped, and the number
-   * of orders is derived from the user id, so re-running `db:seed` is a no-op.
+   * Every order is attached to a customer and a delivery zone; the zone's fee
+   * and labels are snapshotted the same way checkout does. Idempotent: a
+   * customer who already has orders is skipped, and the number of orders is
+   * derived from the user id, so re-running `db:seed` is a no-op.
    */
   public function run(): void
   {
@@ -24,7 +26,15 @@ class OrderSeeder extends Seeder
       ->whereHas('roles', fn ($query) => $query->where('name', 'customer'))
       ->get();
 
-    $customers->each(function (User $user) {
+    // Delivery rates are seeded first (DatabaseSeeder order). Falling back to
+    // a fresh zone keeps this seeder usable on its own.
+    $zones = ShippingZone::query()->active()->orderBy('sort_order')->get();
+
+    if ($zones->isEmpty()) {
+      $zones = collect([ShippingZone::factory()->create()]);
+    }
+
+    $customers->each(function (User $user) use ($zones) {
       // Deterministic target (0-5) derived from the user id, so re-running the
       // seeder converges instead of piling up new orders: only the missing
       // ones are created.
@@ -38,12 +48,14 @@ class OrderSeeder extends Seeder
         $placedAt = fake()->dateTimeBetween('-12 months', 'now');
         $ageInDays = (int) now()->diffInDays($placedAt);
 
-        Order::factory()->create([
-          'user_id' => $user->id,
-          'status' => $this->statusForAge($ageInDays),
-          'created_at' => $placedAt,
-          'updated_at' => $placedAt,
-        ]);
+        Order::factory()
+          ->withZone($zones->random())
+          ->create([
+            'user_id' => $user->id,
+            'status' => $this->statusForAge($ageInDays),
+            'created_at' => $placedAt,
+            'updated_at' => $placedAt,
+          ]);
       }
     });
   }

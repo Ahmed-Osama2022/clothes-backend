@@ -12,6 +12,7 @@ use App\Models\Page;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Role;
+use App\Models\ShippingZone;
 use App\Models\User;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -55,6 +56,7 @@ class AdminPanelTest extends TestCase
       '/admin/products',
       '/admin/product-variants',
       '/admin/orders',
+      '/admin/shipping-zones',
       '/admin/users',
       '/admin/pages',
     ] as $url) {
@@ -75,6 +77,7 @@ class AdminPanelTest extends TestCase
       '/admin/categories/create',
       '/admin/products/create',
       '/admin/product-variants/create',
+      '/admin/shipping-zones/create',
       '/admin/users/create',
       '/admin/pages/create',
     ] as $url) {
@@ -84,15 +87,17 @@ class AdminPanelTest extends TestCase
     $product = Product::factory()->create();
     $variant = ProductVariant::factory()->for($product)->create();
     $order = Order::factory()->create();
+    $zone = ShippingZone::factory()->create();
     $page = Page::factory()->create();
 
-    // Product/Category/Page bind by slug (HasSlug); variants/orders/users by id.
+    // Product/Category/Page bind by slug (HasSlug); the rest by id.
     foreach ([
       "/admin/products/{$product->slug}/edit",
       "/admin/products/{$product->slug}",
       "/admin/product-variants/{$variant->id}/edit",
       "/admin/orders/{$order->id}/edit",
       "/admin/orders/{$order->id}",
+      "/admin/shipping-zones/{$zone->id}/edit",
       "/admin/pages/{$page->slug}/edit",
     ] as $url) {
       $response = $this->get($url);

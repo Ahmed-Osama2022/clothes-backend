@@ -9,9 +9,11 @@ use App\Http\Requests\UpdateOrderRequest;
 use App\Http\Resources\Api\V1\OrderResource;
 use App\Models\Order;
 use App\Models\ProductVariant;
+use App\Models\ShippingZone;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
 {
@@ -41,14 +43,15 @@ class OrderController extends Controller
    * Place an order for the authenticated customer.
    *
    * The whole checkout runs in one transaction:
-   *  1. read the chosen variants,
+   *  1. read the chosen variants and the delivery zone,
    *  2. reject inactive ones (409),
    *  3. decrement stock with a guarded UPDATE (quantity >= ordered), which is
    *     the actual oversell gate — if it affects no row, another request took
    *     the last unit and we abort with 409,
    *  4. write the order and its price snapshots, then the total.
    *
-   * Prices always come from the database, never from the request.
+   * Prices and the shipping fee always come from the database, never from the
+   * request.
    */
   public function store(StoreOrderRequest $request)
   {
@@ -56,8 +59,22 @@ class OrderController extends Controller
     $user = $request->user();
 
     $lines = $request->validated('items');
+    $zoneId = (int) $request->validated('shipping_zone_id');
 
-    $order = DB::transaction(function () use ($lines, $user) {
+    $order = DB::transaction(function () use ($lines, $user, $zoneId) {
+      // Re-read inside the transaction: the zone may have been deactivated
+      // between validation and checkout.
+      $zone = ShippingZone::query()
+        ->whereKey($zoneId)
+        ->where('is_active', true)
+        ->first();
+
+      if (! $zone) {
+        throw ValidationException::withMessages([
+          'shipping_zone_id' => __('validation.custom.shipping_zone_id.exists'),
+        ]);
+      }
+
       $variants = ProductVariant::query()
         ->with('product')
         ->whereIn('id', array_column($lines, 'product_variant_id'))
@@ -65,7 +82,7 @@ class OrderController extends Controller
         ->keyBy('id');
 
       $items = [];
-      $totalCents = 0;
+      $subtotalCents = 0;
 
       foreach ($lines as $line) {
         /** @var ProductVariant $variant */
@@ -91,22 +108,45 @@ class OrderController extends Controller
 
         // Variant price wins; a null variant price falls back to the product.
         $unitPrice = $variant->price ?? $variant->product->price;
+        $lineCents = (int) round((float) $unitPrice * 100) * $quantity;
 
+        // Snapshot what was bought: the catalog rows can change or disappear,
+        // the receipt must not.
         $items[] = [
           'product_id' => $variant->product_id,
+          'product_name' => $variant->product->name,
+          'variant_label' => trim(implode(' / ', array_filter([
+            $variant->color_en,
+            $variant->size,
+          ]))) ?: null,
+          'sku' => $variant->sku,
           'product_variant_id' => $variant->id,
           'quantity' => $quantity,
           'unit_price' => $unitPrice,
+          'line_total' => number_format($lineCents / 100, 2, '.', ''),
         ];
 
         // Sum in cents so decimal money never picks up float rounding drift.
-        $totalCents += (int) round((float) $unitPrice * 100) * $quantity;
+        $subtotalCents += $lineCents;
       }
 
+      $subtotal = $subtotalCents / 100;
+      // The zone decides the fee (free shipping above its threshold); the
+      // client never sends an amount.
+      $shippingCents = (int) round((float) $zone->feeFor($subtotal) * 100);
+      $totalCents = $subtotalCents + $shippingCents;
+
       $order = Order::create([
-        // Non-nullable since 2026_11_02: every order belongs to a customer.
+        // Nullable since the history-safe migration: null only for orders
+        // whose customer account was deleted.
         'user_id' => $user->id,
         'status' => 'pending',
+        'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+        'shipping_amount' => number_format($shippingCents / 100, 2, '.', ''),
+        'discount_amount' => '0.00',
+        'shipping_label_en' => $zone->name_en,
+        'shipping_label_ar' => $zone->name_ar,
+        'shipping_zone_id' => $zone->id,
         'total_amount' => number_format($totalCents / 100, 2, '.', ''),
       ]);
 

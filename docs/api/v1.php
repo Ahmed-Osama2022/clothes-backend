@@ -402,16 +402,67 @@ return [
       ],
     ],
     [
+      'name' => 'Delivery',
+      'slug' => 'delivery',
+      'description' => 'Public delivery rates for the checkout screen. The storefront lists the zones, the customer '
+        . 'picks one, and POST /orders accepts only its id — the fee is computed server-side, never trusted from '
+        . 'the client.',
+      'endpoints' => [
+        [
+          'method' => 'GET',
+          'path' => '/shipping-zones',
+          'summary' => 'List active delivery zones',
+          'description' => 'Returns every active zone ordered by sort_order, then id. `fee` is the delivery charge '
+            . 'in EGP and `freeOver` is the goods subtotal from which delivery is free (null = never free). '
+            . 'Inactive zones stay in the admin panel and are not offered at checkout.',
+          'auth' => 'Public',
+          'parameters' => [
+            [
+              'name' => 'lang',
+              'in' => 'query',
+              'type' => 'string (en | ar)',
+              'required' => false,
+              'description' => 'Language for `name`; falls back to English.',
+            ],
+          ],
+          'responses' => [
+            [
+              'status' => 200,
+              'description' => 'Active zones in display order.',
+              'example' => [
+                'data' => [
+                  [
+                    'id' => 1,
+                    'name' => 'Cairo & Giza',
+                    'fee' => '50.00',
+                    'freeOver' => '1500.00',
+                  ],
+                  [
+                    'id' => 5,
+                    'name' => 'Red Sea & Sinai',
+                    'fee' => '100.00',
+                    'freeOver' => null,
+                  ],
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
       'name' => 'Orders',
       'slug' => 'orders',
       'description' => 'Checkout and order history. Every order belongs to a customer, so the whole group requires '
-        . 'a Sanctum token: customers place and read their own orders, admins manage every order.',
+        . 'a Sanctum token: customers place and read their own orders, admins manage every order. Orders are '
+        . 'financial records: the number, the money breakdown, the delivery label/fee and every line snapshot are '
+        . 'frozen at checkout and never change when catalog or shipping data is edited.',
       'endpoints' => [
         [
           'method' => 'GET',
           'path' => '/orders',
           'summary' => 'List every order (admin)',
-          'description' => 'Returns all orders newest first, each with its customer, line items and an itemsCount. '
+          'description' => 'Returns all orders newest first, each with its number, customer, line items and an itemsCount. '
             . 'A customer only sees their own orders through GET /orders/{order}; a shop-wide list is admin-only.',
           'auth' => 'Sanctum (admin only)',
           'parameters' => [
@@ -431,8 +482,13 @@ return [
                 'data' => [
                   [
                     'id' => 24,
+                    'number' => 'ORD-2026-000024',
                     'status' => 'pending',
-                    'totalAmount' => '89.48',
+                    'subtotal' => '89.48',
+                    'shippingAmount' => '50.00',
+                    'shippingLabel' => 'Cairo & Giza',
+                    'discountAmount' => '0.00',
+                    'totalAmount' => '139.48',
                     'itemsCount' => 2,
                     'customer' => [
                       'id' => 11,
@@ -447,6 +503,9 @@ return [
                         'quantity' => 2,
                         'unitPrice' => '19.99',
                         'lineTotal' => '39.98',
+                        'productName' => 'Classic White Tee',
+                        'variantLabel' => 'White / M',
+                        'sku' => 'CLASSIC-WHITE-TEE-M-WHITE',
                         'product' => [
                           'id' => 7,
                           'slug' => 'classic-white-tee',
@@ -468,6 +527,9 @@ return [
                         'quantity' => 1,
                         'unitPrice' => '49.50',
                         'lineTotal' => '49.50',
+                        'productName' => 'Boutique Blazer',
+                        'variantLabel' => 'Navy / L',
+                        'sku' => 'BOUTIQUE-BLAZER-L-NAVY',
                         'product' => [
                           'id' => 9,
                           'slug' => 'boutique-blazer',
@@ -509,8 +571,9 @@ return [
           'path' => '/orders',
           'summary' => 'Place an order (authenticated customer)',
           'description' => 'Creates the order and its lines in a single transaction for the authenticated customer. '
-            . 'Prices are never accepted from the client: each line snapshots the variant price (or the parent '
-            . 'product price when the variant price is null) and the total is recomputed server-side. Stock is '
+            . 'Prices and the delivery fee are never accepted from the client: each line snapshots the variant price '
+            . '(or the parent product price when the variant price is null), the chosen zone supplies the fee, and '
+            . 'the order stores subtotal + shipping - discount as totalAmount, all recomputed server-side. Stock is '
             . 'decremented with a guarded update, so two simultaneous checkouts cannot oversell — the loser '
             . 'receives 409.',
           'auth' => 'Sanctum',
@@ -520,7 +583,7 @@ return [
               'in' => 'body',
               'type' => 'array (min 1)',
               'required' => true,
-              'description' => 'Cart lines. Request example: {"items":[{"product_variant_id":21,"quantity":2}]}',
+              'description' => 'Cart lines. Request example: {"items":[{"product_variant_id":21,"quantity":2}],"shipping_zone_id":3}',
             ],
             [
               'name' => 'items.*.product_variant_id',
@@ -536,16 +599,30 @@ return [
               'required' => true,
               'description' => 'Units requested for that variant; rejected with 409 when it exceeds available stock.',
             ],
+            [
+              'name' => 'shipping_zone_id',
+              'in' => 'body',
+              'type' => 'integer',
+              'required' => true,
+              'description' => 'Delivery zone chosen from GET /shipping-zones. The fee and threshold come from that '
+                . 'zone; only active zones are accepted. The amount itself is never sent by the client.',
+            ],
           ],
           'responses' => [
             [
               'status' => 201,
-              'description' => 'Order placed. Stock has already been decremented and the response contains the snapshots.',
+              'description' => 'Order placed. Stock has already been decremented; the response holds the number, the '
+                . 'money breakdown, the frozen shipping label and the per-line snapshots.',
               'example' => [
                 'data' => [
                   'id' => 24,
+                  'number' => 'ORD-2026-000024',
                   'status' => 'pending',
-                  'totalAmount' => '39.98',
+                  'subtotal' => '39.98',
+                  'shippingAmount' => '50.00',
+                  'shippingLabel' => 'Cairo & Giza',
+                  'discountAmount' => '0.00',
+                  'totalAmount' => '89.98',
                   'itemsCount' => 1,
                   'customer' => [
                     'id' => 11,
@@ -560,6 +637,9 @@ return [
                       'quantity' => 2,
                       'unitPrice' => '19.99',
                       'lineTotal' => '39.98',
+                      'productName' => 'Classic White Tee',
+                      'variantLabel' => 'White / M',
+                      'sku' => 'CLASSIC-WHITE-TEE-M-WHITE',
                       'product' => [
                         'id' => 7,
                         'slug' => 'classic-white-tee',
@@ -599,7 +679,8 @@ return [
             ],
             [
               'status' => 422,
-              'description' => 'Validation failed (empty items, unknown variant, duplicate variant line, bad quantity).',
+              'description' => 'Validation failed (empty items, unknown variant, duplicate variant line, bad quantity, '
+                . 'or a missing/inactive shipping_zone_id).',
               'example' => [
                 'message' => 'The items field is required.',
                 'errors' => [
@@ -638,8 +719,13 @@ return [
               'example' => [
                 'data' => [
                   'id' => 24,
+                  'number' => 'ORD-2026-000024',
                   'status' => 'shipped',
-                  'totalAmount' => '89.48',
+                  'subtotal' => '39.98',
+                  'shippingAmount' => '50.00',
+                  'shippingLabel' => 'Cairo & Giza',
+                  'discountAmount' => '0.00',
+                  'totalAmount' => '89.98',
                   'itemsCount' => 1,
                   'customer' => [
                     'id' => 11,
@@ -654,6 +740,9 @@ return [
                       'quantity' => 2,
                       'unitPrice' => '19.99',
                       'lineTotal' => '39.98',
+                      'productName' => 'Classic White Tee',
+                      'variantLabel' => 'White / M',
+                      'sku' => 'CLASSIC-WHITE-TEE-M-WHITE',
                       'product' => [
                         'id' => 7,
                         'slug' => 'classic-white-tee',
@@ -728,8 +817,13 @@ return [
               'example' => [
                 'data' => [
                   'id' => 24,
+                  'number' => 'ORD-2026-000024',
                   'status' => 'shipped',
-                  'totalAmount' => '89.48',
+                  'subtotal' => '39.98',
+                  'shippingAmount' => '50.00',
+                  'shippingLabel' => 'Cairo & Giza',
+                  'discountAmount' => '0.00',
+                  'totalAmount' => '89.98',
                   'itemsCount' => 1,
                   'customer' => [
                     'id' => 11,
@@ -744,6 +838,9 @@ return [
                       'quantity' => 2,
                       'unitPrice' => '19.99',
                       'lineTotal' => '39.98',
+                      'productName' => 'Classic White Tee',
+                      'variantLabel' => 'White / M',
+                      'sku' => 'CLASSIC-WHITE-TEE-M-WHITE',
                       'product' => [
                         'id' => 7,
                         'slug' => 'classic-white-tee',
@@ -801,7 +898,9 @@ return [
           'method' => 'DELETE',
           'path' => '/orders/{order}',
           'summary' => 'Delete an order (admin)',
-          'description' => 'Permanently removes the order; its order_items rows cascade at the database level.',
+          'description' => 'Soft-deletes the order: it disappears from lists and GET /orders/{order} but the row and '
+            . 'its order_items stay in the database for accounting. Its order_items rows cascade only on a real '
+            . 'database delete.',
           'auth' => 'Sanctum (admin only)',
           'parameters' => [
             [
@@ -971,8 +1070,8 @@ return [
               'in' => 'body',
               'type' => 'string',
               'required' => true,
-              'description' => 'Unique login email. Must be a well-formed RFC 5322 address (validated with the '
-                . 'email:rfc rule, no DNS lookup). Stored lowercase, so it is case-insensitive.',
+              'description' => 'Unique login email. Must be a well-formed RFC 5322 address whose domain can '
+                . 'receive mail (validated with the email:rfc,dns rule). Stored lowercase, so it is case-insensitive.',
             ],
             [
               'name' => 'password',
@@ -1059,8 +1158,9 @@ return [
               'in' => 'body',
               'type' => 'string',
               'required' => true,
-              'description' => 'The account email. Must be a well-formed RFC 5322 address (validated with the '
-                . 'email:rfc rule, no DNS lookup); normalized to lowercase before the credential check.',
+              'description' => 'The account email. Must be a well-formed RFC 5322 address whose domain can '
+                . 'receive mail (validated with the email:rfc,dns rule); normalized to lowercase before the '
+                . 'credential check.',
             ],
             [
               'name' => 'password',

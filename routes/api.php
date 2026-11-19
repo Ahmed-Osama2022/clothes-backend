@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AboutController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CategoryController;
+use App\Http\Controllers\Api\V1\ShippingZoneController;
 use Illuminate\Support\Facades\Route;
 
 // API_v1 Routes
@@ -30,6 +31,11 @@ Route::group(['prefix' => 'v1', 'namespace' => "App\Http\Controllers\Api\V1"], f
   // this only when they render a swatch/gallery per color.
   Route::get('products/{product}/colors', 'ProductController@colors')
     ->name('api.v1.products.colors');
+
+  // Delivery options for checkout. Public: the storefront shows the fee before
+  // the customer signs in; checkout accepts only the chosen id.
+  Route::get('shipping-zones', [ShippingZoneController::class, 'index'])
+    ->name('api.v1.shipping-zones.index');
 
   // Orders
   // Every order belongs to a customer, so checkout requires a Sanctum-

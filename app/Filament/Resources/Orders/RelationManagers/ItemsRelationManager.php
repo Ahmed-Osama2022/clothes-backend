@@ -26,18 +26,16 @@ class ItemsRelationManager extends RelationManager
   {
     return $table
       ->columns([
-        TextColumn::make('product.name')
+        TextColumn::make('product_name')
           ->label(__('admin.fields.product'))
-          ->searchable(),
-        TextColumn::make('variant.sku')
-          ->label(__('admin.fields.sku'))
+          ->searchable()
           ->placeholder('-'),
-        TextColumn::make('variant.size')
-          ->label(__('admin.fields.size'))
+        TextColumn::make('variant_label')
+          ->label(__('admin.fields.variant_label'))
           ->badge()
           ->placeholder('-'),
-        TextColumn::make('variant.color_en')
-          ->label(__('admin.fields.color_en'))
+        TextColumn::make('sku')
+          ->label(__('admin.fields.sku'))
           ->placeholder('-'),
         TextColumn::make('quantity')
           ->label(__('admin.fields.quantity'))
@@ -45,10 +43,11 @@ class ItemsRelationManager extends RelationManager
         TextColumn::make('unit_price')
           ->label(__('admin.fields.price'))
           ->formatStateUsing(fn ($state): ?string => Money::format($state)),
-        TextColumn::make('subtotal')
-          ->label(__('admin.fields.total_amount'))
-          ->state(fn (OrderItem $record): float => (float) $record->unit_price * $record->quantity)
-          ->formatStateUsing(fn ($state): ?string => Money::format($state)),
+        TextColumn::make('line_total')
+          ->label(__('admin.fields.line_total'))
+          ->formatStateUsing(fn ($state, OrderItem $record): ?string => Money::format(
+            $state ?? (float) $record->unit_price * $record->quantity
+          )),
       ])
       ->emptyStateHeading(__('admin.empty.items'))
       // No header/record actions: the lines are immutable.

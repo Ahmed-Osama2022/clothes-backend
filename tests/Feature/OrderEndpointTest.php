@@ -3,11 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Role;
+use App\Models\ShippingZone;
 use App\Models\User;
-use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -35,12 +36,28 @@ class OrderEndpointTest extends TestCase
     return ProductVariant::factory()->create($attributes);
   }
 
+  /**
+   * A delivery rate the checkout can use. Every test that posts an order needs
+   * one because the fee is never sent by the client.
+   */
+  private function zone(array $attributes = []): ShippingZone
+  {
+    return ShippingZone::factory()->create(array_merge([
+      'name_en' => 'Cairo & Giza',
+      'name_ar' => 'القاهرة والجيزة',
+      'fee' => '50.00',
+      'free_over' => null,
+      'is_active' => true,
+    ], $attributes));
+  }
+
   public function test_checkout_requires_authentication(): void
   {
     $variant = $this->variant(['quantity' => 5]);
 
     $this->postJson('/api/v1/orders', [
       'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+      'shipping_zone_id' => $this->zone()->id,
     ])
       ->assertStatus(401)
       // Custom renderer in bootstrap/app.php — not Laravel's "Unauthenticated."
@@ -55,7 +72,9 @@ class OrderEndpointTest extends TestCase
   public function test_customer_can_place_an_order(): void
   {
     $customer = $this->userWithRole('customer');
-    $variant = $this->variant(['size' => 'M', 'quantity' => 5, 'price' => '19.99']);
+    $zone = $this->zone();
+
+    $variant = $this->variant(['size' => 'M', 'color_en' => 'White', 'quantity' => 5, 'price' => '19.99']);
     $fallback = $this->variant([
       'size' => 'L',
       'quantity' => 3,
@@ -68,24 +87,47 @@ class OrderEndpointTest extends TestCase
         ['product_variant_id' => $variant->id, 'quantity' => 2],
         ['product_variant_id' => $fallback->id, 'quantity' => 1],
       ],
+      'shipping_zone_id' => $zone->id,
     ]);
 
     $response->assertCreated()
       ->assertJsonPath('data.status', 'pending')
-      // 19.99 × 2 + 49.50
-      ->assertJsonPath('data.totalAmount', '89.48')
+      // 19.99 × 2 + 49.50 goods, plus the 50.00 delivery fee.
+      ->assertJsonPath('data.subtotal', '89.48')
+      ->assertJsonPath('data.shippingAmount', '50.00')
+      ->assertJsonPath('data.shippingLabel', 'Cairo & Giza')
+      ->assertJsonPath('data.discountAmount', '0.00')
+      ->assertJsonPath('data.totalAmount', '139.48')
+      ->assertJsonPath('data.number', fn ($number) => is_string($number)
+        && preg_match('/^ORD-\d{4}-\d{6}$/', $number) === 1)
       ->assertJsonPath('data.customer.id', $customer->id)
       ->assertJsonPath('data.customer.email', $customer->email)
       ->assertJsonPath('data.itemsCount', 2)
       ->assertJsonPath('data.items.0.unitPrice', '19.99')
       ->assertJsonPath('data.items.0.lineTotal', '39.98')
+      ->assertJsonPath('data.items.0.productName', $variant->product->name)
+      ->assertJsonPath('data.items.0.variantLabel', 'White / M')
+      ->assertJsonPath('data.items.0.sku', $variant->sku)
       ->assertJsonPath('data.items.0.variant.size', 'M')
       ->assertJsonCount(2, 'data.items');
 
     $this->assertDatabaseHas('orders', [
       'user_id' => $customer->id,
       'status' => 'pending',
-      'total_amount' => '89.48',
+      'subtotal' => '89.48',
+      'shipping_amount' => '50.00',
+      'shipping_label_en' => 'Cairo & Giza',
+      'shipping_zone_id' => $zone->id,
+      'total_amount' => '139.48',
+    ]);
+
+    // The line keeps a snapshot of what was bought, independent of the catalog.
+    $this->assertDatabaseHas('order_items', [
+      'product_id' => $variant->product_id,
+      'product_name' => $variant->product->name,
+      'variant_label' => 'White / M',
+      'sku' => $variant->sku,
+      'line_total' => '39.98',
     ]);
 
     // Stock is decremented for every line.
@@ -93,12 +135,126 @@ class OrderEndpointTest extends TestCase
     $this->assertSame(2, $fallback->fresh()->quantity);
   }
 
-  public function test_orders_require_a_user_at_the_database_level(): void
+  public function test_shipping_fee_is_added_below_the_free_threshold(): void
   {
-    $this->expectException(QueryException::class);
+    $zone = $this->zone(['fee' => '50.00', 'free_over' => '100.00']);
+    $variant = $this->variant(['quantity' => 5, 'price' => '30.00']);
 
-    // The schema refuses orphan orders outright (user_id is NOT NULL).
-    Order::factory()->create(['user_id' => null]);
+    $this->actingAs($this->userWithRole('customer'), 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+        'shipping_zone_id' => $zone->id,
+      ])
+      ->assertCreated()
+      ->assertJsonPath('data.subtotal', '30.00')
+      ->assertJsonPath('data.shippingAmount', '50.00')
+      ->assertJsonPath('data.totalAmount', '80.00');
+  }
+
+  public function test_shipping_is_free_from_the_zone_threshold(): void
+  {
+    // The threshold is inclusive: 120.00 >= 100.00 ships free.
+    $zone = $this->zone(['fee' => '50.00', 'free_over' => '100.00']);
+    $variant = $this->variant(['quantity' => 5, 'price' => '60.00']);
+
+    $this->actingAs($this->userWithRole('customer'), 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 2]],
+        'shipping_zone_id' => $zone->id,
+      ])
+      ->assertCreated()
+      ->assertJsonPath('data.subtotal', '120.00')
+      ->assertJsonPath('data.shippingAmount', '0.00')
+      ->assertJsonPath('data.totalAmount', '120.00');
+  }
+
+  public function test_order_freezes_the_shipping_label_and_fee(): void
+  {
+    $zone = $this->zone(['fee' => '50.00']);
+    $variant = $this->variant(['quantity' => 5, 'price' => '20.00']);
+
+    $this->actingAs($this->userWithRole('customer'), 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+        'shipping_zone_id' => $zone->id,
+      ])
+      ->assertCreated();
+
+    // An admin later renames and reprices the zone.
+    $zone->update(['name_en' => 'Cairo', 'name_ar' => 'القاهرة', 'fee' => '99.00']);
+
+    $order = Order::firstOrFail();
+
+    // The order still reports what the customer actually paid.
+    $this->assertSame('Cairo & Giza', $order->shipping_label_en);
+    $this->assertSame('50.00', $order->shipping_amount);
+    $this->assertSame('70.00', $order->total_amount);
+  }
+
+  public function test_checkout_rejects_a_missing_or_inactive_shipping_zone(): void
+  {
+    $customer = $this->userWithRole('customer');
+    $variant = $this->variant(['quantity' => 5]);
+    $inactive = ShippingZone::factory()->inactive()->create();
+
+    // No zone chosen at all.
+    $this->actingAs($customer, 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+      ])
+      ->assertStatus(422)
+      ->assertJsonValidationErrors('shipping_zone_id');
+
+    // A retired rate cannot be replayed from an old checkout payload.
+    $this->actingAs($customer, 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+        'shipping_zone_id' => $inactive->id,
+      ])
+      ->assertStatus(422)
+      ->assertJsonValidationErrors('shipping_zone_id');
+
+    $this->assertDatabaseCount('orders', 0);
+    $this->assertSame(5, $variant->fresh()->quantity);
+  }
+
+  public function test_deleting_a_customer_keeps_their_orders(): void
+  {
+    $customer = $this->userWithRole('customer');
+    $order = Order::factory()->create(['user_id' => $customer->id]);
+
+    $customer->delete();
+
+    // ON DELETE SET NULL: the receipt survives, only the account reference goes.
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'user_id' => null]);
+    $this->assertNull($order->fresh()->user);
+  }
+
+  public function test_deleting_a_product_keeps_the_order_lines(): void
+  {
+    $customer = $this->userWithRole('customer');
+    $zone = $this->zone();
+    $variant = $this->variant(['quantity' => 5, 'price' => '25.00']);
+    $productName = $variant->product->name;
+
+    $this->actingAs($customer, 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 2]],
+        'shipping_zone_id' => $zone->id,
+      ])
+      ->assertCreated();
+
+    $variant->product->delete();
+
+    $order = Order::firstOrFail();
+    $item = $order->items()->firstOrFail();
+
+    // The FK is SET NULL, and the line keeps its own snapshot.
+    $this->assertNull($item->product_id);
+    $this->assertNull($item->product_variant_id);
+    $this->assertSame($productName, $item->product_name);
+    $this->assertSame('50.00', $item->line_total);
+    $this->assertSame('100.00', $order->total_amount);
   }
 
   public function test_order_is_rejected_when_stock_is_insufficient(): void
@@ -108,6 +264,7 @@ class OrderEndpointTest extends TestCase
 
     $response = $this->actingAs($customer, 'sanctum')->postJson('/api/v1/orders', [
       'items' => [['product_variant_id' => $variant->id, 'quantity' => 3]],
+      'shipping_zone_id' => $this->zone()->id,
     ]);
 
     $response->assertStatus(409)
@@ -127,6 +284,7 @@ class OrderEndpointTest extends TestCase
 
     $this->actingAs($customer, 'sanctum')->postJson('/api/v1/orders', [
       'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+      'shipping_zone_id' => $this->zone()->id,
     ])
       ->assertStatus(409)
       ->assertJsonPath('message', 'Size «XL» is no longer available.');
@@ -137,7 +295,10 @@ class OrderEndpointTest extends TestCase
   public function test_order_requires_at_least_one_line(): void
   {
     $this->actingAs($this->userWithRole('customer'), 'sanctum')
-      ->postJson('/api/v1/orders', ['items' => []])
+      ->postJson('/api/v1/orders', [
+        'items' => [],
+        'shipping_zone_id' => $this->zone()->id,
+      ])
       ->assertStatus(422)
       ->assertJsonValidationErrors('items');
   }
@@ -147,6 +308,7 @@ class OrderEndpointTest extends TestCase
     $this->actingAs($this->userWithRole('customer'), 'sanctum')
       ->postJson('/api/v1/orders', [
         'items' => [['product_variant_id' => 999999, 'quantity' => 1]],
+        'shipping_zone_id' => $this->zone()->id,
       ])
       ->assertStatus(422)
       ->assertJsonValidationErrors('items.0.product_variant_id');
@@ -164,6 +326,7 @@ class OrderEndpointTest extends TestCase
           ['product_variant_id' => $variant->id, 'quantity' => 1],
           ['product_variant_id' => $variant->id, 'quantity' => 2],
         ],
+        'shipping_zone_id' => $this->zone()->id,
       ])->assertStatus(422);
 
     $this->assertDatabaseCount('orders', 0);
@@ -176,9 +339,61 @@ class OrderEndpointTest extends TestCase
     $this->actingAs($this->userWithRole('customer'), 'sanctum')
       ->postJson('/api/v1/orders', [
         'items' => [['product_variant_id' => $variant->id, 'quantity' => 0]],
+        'shipping_zone_id' => $this->zone()->id,
       ])
       ->assertStatus(422)
       ->assertJsonValidationErrors('items.0.quantity');
+  }
+
+  public function test_shipping_zones_endpoint_lists_only_active_zones_in_display_order(): void
+  {
+    ShippingZone::factory()->create([
+      'name_en' => 'Cairo & Giza',
+      'name_ar' => 'القاهرة والجيزة',
+      'fee' => '50.00',
+      'free_over' => '1500.00',
+      'sort_order' => 1,
+    ]);
+    ShippingZone::factory()->create([
+      'name_en' => 'Alexandria',
+      'name_ar' => 'الإسكندرية',
+      'fee' => '60.00',
+      'free_over' => null,
+      'sort_order' => 2,
+    ]);
+    ShippingZone::factory()->inactive()->create([
+      'name_en' => 'Aswan',
+      'name_ar' => 'أسوان',
+      'sort_order' => 0,
+    ]);
+
+    // Without ?lang the app locale (en in tests) is used.
+    $this->getJson('/api/v1/shipping-zones')
+      ->assertOk()
+      ->assertJsonPath('data.0.name', 'Cairo & Giza');
+
+    // Arabic names follow ?lang, and the inactive zone is never offered.
+    $this->getJson('/api/v1/shipping-zones?lang=ar')
+      ->assertOk()
+      ->assertJsonCount(2, 'data')
+      ->assertJsonPath('data.0.name', 'القاهرة والجيزة')
+      ->assertJsonPath('data.0.fee', '50.00')
+      ->assertJsonPath('data.0.freeOver', '1500.00')
+      ->assertJsonPath('data.1.name', 'الإسكندرية')
+      ->assertJsonPath('data.1.freeOver', null);
+  }
+
+  public function test_order_item_factory_snapshots_the_chosen_variant(): void
+  {
+    $item = OrderItem::factory()->create();
+
+    $this->assertSame($item->variant->product_id, $item->product_id);
+    $this->assertSame($item->variant->sku, $item->sku);
+    $this->assertNotNull($item->product_name);
+    $this->assertSame(
+      number_format((float) $item->unit_price * $item->quantity, 2, '.', ''),
+      $item->line_total
+    );
   }
 
   public function test_admin_can_list_every_order(): void
@@ -190,7 +405,9 @@ class OrderEndpointTest extends TestCase
       ->assertOk()
       ->assertJsonCount(3, 'data')
       ->assertJsonPath('data.0.itemsCount', 0)
-      // Every listed order exposes its customer (no orphan orders).
+      // Every listed order exposes its number and its customer.
+      ->assertJsonPath('data.0.number', fn ($number) => is_string($number)
+        && preg_match('/^ORD-\d{4}-\d{6}$/', $number) === 1)
       ->assertJsonPath('data.0.customer.id', fn ($id) => is_int($id));
   }
 
@@ -220,6 +437,7 @@ class OrderEndpointTest extends TestCase
       ->getJson("/api/v1/orders/{$order->id}")
       ->assertOk()
       ->assertJsonPath('data.id', $order->id)
+      ->assertJsonPath('data.number', $order->number)
       ->assertJsonPath('data.customer.id', $customer->id);
   }
 
@@ -296,7 +514,12 @@ class OrderEndpointTest extends TestCase
       ->deleteJson("/api/v1/orders/{$order->id}")
       ->assertNoContent();
 
-    $this->assertDatabaseMissing('orders', ['id' => $order->id]);
+    // Soft delete: the financial record is hidden, not destroyed.
+    $this->assertSoftDeleted('orders', ['id' => $order->id]);
+
+    $this->actingAs($this->userWithRole('admin'), 'sanctum')
+      ->getJson("/api/v1/orders/{$order->id}")
+      ->assertStatus(404);
   }
 
   public function test_customer_cannot_delete_an_order(): void
@@ -309,16 +532,5 @@ class OrderEndpointTest extends TestCase
       ->assertStatus(403);
 
     $this->assertDatabaseHas('orders', ['id' => $order->id]);
-  }
-
-  public function test_deleting_a_user_deletes_their_orders(): void
-  {
-    $customer = $this->userWithRole('customer');
-    $order = Order::factory()->create(['user_id' => $customer->id]);
-
-    $customer->delete();
-
-    // CASCADE at the database level: no orphan orders can exist.
-    $this->assertDatabaseMissing('orders', ['id' => $order->id]);
   }
 }

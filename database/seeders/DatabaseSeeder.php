@@ -12,7 +12,8 @@ class DatabaseSeeder extends Seeder
    * Seed the application's database.
    *
    * Order matters: roles first (users attach to them), then users, then the
-   * content chain categories -> products (+ sizes) -> images -> orders -> items.
+   * content chain categories -> products (+ sizes) -> images -> shipping zones
+   * -> orders -> items.
    */
   public function run(): void
   {
@@ -40,6 +41,8 @@ class DatabaseSeeder extends Seeder
       ProductSeeder::class,
       ImageSeeder::class,
       PageSeeder::class,
+      // Delivery rates exist before the orders that reference them.
+      ShippingZoneSeeder::class,
       OrderSeeder::class,
       OrderItemSeeder::class,
     ]);

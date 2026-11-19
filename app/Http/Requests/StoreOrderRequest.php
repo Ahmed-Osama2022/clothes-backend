@@ -34,6 +34,14 @@ class StoreOrderRequest extends FormRequest
         Rule::exists('product_variants', 'id'),
       ],
       'items.*.quantity' => ['required', 'integer', 'min:1', 'max:99'],
+      // The customer picks a delivery zone; the fee is never sent by the
+      // client. Only active zones are accepted, so a retired rate cannot be
+      // selected by replaying an old request.
+      'shipping_zone_id' => [
+        'required',
+        'integer',
+        Rule::exists('shipping_zones', 'id')->where('is_active', true),
+      ],
     ];
   }
 

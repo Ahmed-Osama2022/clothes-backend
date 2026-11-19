@@ -30,7 +30,12 @@ class OrderItemResource extends JsonResource
       'productVariantId' => $this->product_variant_id,
       'quantity' => $this->quantity,
       'unitPrice' => $this->unit_price,
-      'lineTotal' => number_format((float) $this->unit_price * $this->quantity, 2, '.', ''),
+      // Stored at checkout; the fallback covers rows/fixtures created before
+      // the snapshot column existed.
+      'lineTotal' => $this->line_total ?? number_format((float) $this->unit_price * $this->quantity, 2, '.', ''),
+      'productName' => $this->product_name,
+      'variantLabel' => $this->variant_label,
+      'sku' => $this->sku,
       // Compact nested snapshots: enough to render an order row without
       // pulling the full ProductResource (images, variants) per line.
       'product' => $this->whenLoaded('product', fn ($product) => $product ? [

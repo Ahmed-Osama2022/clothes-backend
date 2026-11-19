@@ -28,14 +28,14 @@ class AuthEndpointTest extends TestCase
 
     $response = $this->postJson('/api/v1/auth/register?lang=en', [
       'name' => 'Sara Hassan',
-      'email' => 'SARA@Example.com',
+      'email' => 'SARA@Gmail.com',
       'password' => 'secret-pass',
       'password_confirmation' => 'secret-pass',
       'device_name' => 'storefront-web',
     ]);
 
     $response->assertCreated()
-      ->assertJsonPath('data.user.email', 'sara@example.com')
+      ->assertJsonPath('data.user.email', 'sara@gmail.com')
       ->assertJsonPath('data.user.roles', ['customer'])
       ->assertJsonPath('data.tokenType', 'Bearer');
 
@@ -44,7 +44,7 @@ class AuthEndpointTest extends TestCase
     // One role row, one user, role attached, token labelled for the device.
     $this->assertSame(1, Role::query()->where('name', 'customer')->count());
 
-    $user = User::query()->where('email', 'sara@example.com')->firstOrFail();
+    $user = User::query()->where('email', 'sara@gmail.com')->firstOrFail();
 
     $this->assertTrue($user->hasRole('customer'));
     $this->assertSame('storefront-web', $user->tokens()->first()->name);
@@ -68,7 +68,7 @@ class AuthEndpointTest extends TestCase
     $this->postJson('/api/v1/auth/register', $this->payload())->assertCreated();
 
     $this->postJson('/api/v1/auth/login?lang=en', [
-      'email' => 'sara@example.com',
+      'email' => 'sara@gmail.com',
       'password' => 'secret-pass',
       'device_name' => 'storefront-web-2',
     ])
@@ -86,7 +86,7 @@ class AuthEndpointTest extends TestCase
 
     // A second device signs in, producing an independent token.
     $second = $this->postJson('/api/v1/auth/login', [
-      'email' => 'sara@example.com',
+      'email' => 'sara@gmail.com',
       'password' => 'secret-pass',
     ])->assertOk()->json('data.token');
 
@@ -113,13 +113,13 @@ class AuthEndpointTest extends TestCase
     $this->postJson('/api/v1/auth/register', $this->payload())->assertCreated();
 
     $this->postJson('/api/v1/auth/login', [
-      'email' => 'sara@example.com',
+      'email' => 'sara@gmail.com',
       'password' => 'wrong-password',
     ])->assertUnauthorized()->assertJsonPath('status', 401);
 
     // ?lang=ar answers in Arabic, like the rest of the API.
     $this->postJson('/api/v1/auth/login?lang=ar', [
-      'email' => 'sara@example.com',
+      'email' => 'sara@gmail.com',
       'password' => 'wrong-password',
     ])->assertUnauthorized()
       ->assertJsonPath('message', __('auth.invalid_credentials', [], 'ar'));
@@ -133,14 +133,15 @@ class AuthEndpointTest extends TestCase
       ->assertUnprocessable()
       ->assertJsonValidationErrors('email');
 
-    $this->assertSame(1, User::query()->where('email', 'sara@example.com')->count());
+    $this->assertSame(1, User::query()->where('email', 'sara@gmail.com')->count());
   }
 
   public function test_a_malformed_email_is_rejected_on_register(): void
   {
-    // Every value below fails the RFC 5322 rule, so this pins `email:rfc` on
-    // RegisterRequest. (Note: a dotless domain like "sara@example" is
-    // RFC-valid, so it is not listed here — no DNS lookup is performed.)
+    // Every value below fails the RFC 5322 shape check in RegisterRequest.
+    // (A syntactically valid but non-resolving domain is caught by the
+    // "dns" part of the rule; it is not asserted here because that would
+    // make the test depend on a live lookup.)
     foreach (['not-an-email', 'sara@', 'sara@@example.com', 'sara hassan@example.com', 'sara@exa_mple.com'] as $invalid) {
       $this->postJson('/api/v1/auth/register', [
         ...$this->payload(),
@@ -185,7 +186,7 @@ class AuthEndpointTest extends TestCase
   {
     return [
       'name' => 'Sara Hassan',
-      'email' => 'sara@example.com',
+      'email' => 'sara@gmail.com',
       'password' => 'secret-pass',
       'password_confirmation' => 'secret-pass',
     ];

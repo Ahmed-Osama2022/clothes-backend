@@ -24,13 +24,15 @@ class OrdersTable
     return $table
       ->defaultSort('created_at', 'desc')
       ->columns([
-        TextColumn::make('id')
-          ->label('#')
+        TextColumn::make('number')
+          ->label(__('admin.fields.number'))
+          ->searchable()
           ->sortable(),
         TextColumn::make('user.name')
           ->label(__('admin.fields.customer'))
           ->searchable()
-          ->sortable(),
+          ->sortable()
+          ->placeholder('-'),
         TextColumn::make('status')
           ->label(__('admin.fields.status'))
           ->badge()
@@ -48,6 +50,16 @@ class OrdersTable
           ->label(__('admin.fields.items'))
           ->counts('items')
           ->badge(),
+        TextColumn::make('subtotal')
+          ->label(__('admin.fields.subtotal'))
+          ->formatStateUsing(fn ($state): ?string => Money::format($state))
+          ->sortable()
+          ->toggleable(isToggledHiddenByDefault: true),
+        TextColumn::make('shipping_amount')
+          ->label(__('admin.fields.shipping_amount'))
+          ->formatStateUsing(fn ($state): ?string => Money::format($state))
+          ->sortable()
+          ->toggleable(),
         TextColumn::make('total_amount')
           ->label(__('admin.fields.total_amount'))
           ->formatStateUsing(fn ($state): ?string => Money::format($state))

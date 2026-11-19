@@ -44,10 +44,10 @@ class RegisterRequest extends FormRequest
   {
     return [
       'name' => ['required', 'string', 'max:255'],
-      // "email:rfc" validates the address shape per RFC 5322 instead of the
-      // looser filter_var() check. DNS verification ("email:rfc,dns") is
-      // deliberately left out: it would put a network round-trip (and a flaky
-      // dependency) in the sign-up path and in the test suite.
+      // "email:rfc,dns" checks both the RFC 5322 shape and that the domain can
+      // actually receive mail (an MX/A record), so obvious typos and dead
+      // domains are rejected before an account is created. The trade-off is one
+      // DNS lookup per sign-up.
       'email' => ['required', 'string', 'email:rfc,dns', 'max:255', 'unique:users,email'],
       // "confirmed" requires a matching "password_confirmation" field; a
       // missing or different value fails here, before the account is created.

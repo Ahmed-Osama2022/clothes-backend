@@ -23,7 +23,7 @@ class OrderResource extends Resource
 {
   protected static ?string $model = Order::class;
 
-  protected static ?string $recordTitleAttribute = 'id';
+  protected static ?string $recordTitleAttribute = 'number';
 
   protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClipboardDocumentList;
 
@@ -61,13 +61,13 @@ class OrderResource extends Resource
 
   /**
    * Top-bar search: the order number, or the customer's name/email — staff
-   * usually start from "who ordered this?", not from the id.
+   * usually start from "who ordered this?" or from a number on a receipt.
    *
    * @return array<int, string>
    */
   public static function getGloballySearchableAttributes(): array
   {
-    return ['id', 'user.name', 'user.email'];
+    return ['number', 'id', 'user.name', 'user.email'];
   }
 
   /**
@@ -79,11 +79,11 @@ class OrderResource extends Resource
   }
 
   /**
-   * Orders have no name column, so the heading is the number used in the tables.
+   * The number is the reference printed on receipts and used by support.
    */
   public static function getGlobalSearchResultTitle(Model $record): string
   {
-    return '#' . $record->id;
+    return (string) ($record->number ?? '#' . $record->id);
   }
 
   /**

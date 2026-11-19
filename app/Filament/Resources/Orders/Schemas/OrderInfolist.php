@@ -21,8 +21,9 @@ class OrderInfolist
       ->components([
         Section::make(__('admin.sections.summary'))
           ->schema([
-            TextEntry::make('id')
-              ->label('#'),
+            TextEntry::make('number')
+              ->label(__('admin.fields.number'))
+              ->placeholder('-'),
             TextEntry::make('user.name')
               ->label(__('admin.fields.customer'))
               ->placeholder('-'),
@@ -38,6 +39,23 @@ class OrderInfolist
                 'cancelled' => 'danger',
                 default => 'gray',
               }),
+            TextEntry::make('subtotal')
+              ->label(__('admin.fields.subtotal'))
+              ->formatStateUsing(fn ($state): ?string => Money::format($state)),
+            TextEntry::make('shipping_label_en')
+              ->label(__('admin.fields.shipping_zone'))
+              ->formatStateUsing(fn ($state, Order $record): string => (string) (
+                app()->getLocale() === 'ar'
+                  ? ($record->shipping_label_ar ?: $record->shipping_label_en)
+                  : ($record->shipping_label_en ?: $record->shipping_label_ar)
+              ))
+              ->placeholder('-'),
+            TextEntry::make('shipping_amount')
+              ->label(__('admin.fields.shipping_amount'))
+              ->formatStateUsing(fn ($state): ?string => Money::format($state)),
+            TextEntry::make('discount_amount')
+              ->label(__('admin.fields.discount_amount'))
+              ->formatStateUsing(fn ($state): ?string => Money::format($state)),
             TextEntry::make('total_amount')
               ->label(__('admin.fields.total_amount'))
               ->formatStateUsing(fn ($state): ?string => Money::format($state)),
@@ -56,9 +74,13 @@ class OrderInfolist
               ->hiddenLabel()
               ->placeholder(__('admin.empty.items'))
               ->schema([
-                TextEntry::make('product.name')
-                  ->label(__('admin.fields.product')),
-                TextEntry::make('variant.sku')
+                TextEntry::make('product_name')
+                  ->label(__('admin.fields.product'))
+                  ->placeholder('-'),
+                TextEntry::make('variant_label')
+                  ->label(__('admin.fields.variant_label'))
+                  ->placeholder('-'),
+                TextEntry::make('sku')
                   ->label(__('admin.fields.sku'))
                   ->placeholder('-'),
                 TextEntry::make('quantity')
@@ -67,12 +89,13 @@ class OrderInfolist
                 TextEntry::make('unit_price')
                   ->label(__('admin.fields.price'))
                   ->formatStateUsing(fn ($state): ?string => Money::format($state)),
-                TextEntry::make('subtotal')
-                  ->label(__('admin.fields.total_amount'))
-                  ->state(fn (OrderItem $record): float => (float) $record->unit_price * $record->quantity)
-                  ->formatStateUsing(fn ($state): ?string => Money::format($state)),
+                TextEntry::make('line_total')
+                  ->label(__('admin.fields.line_total'))
+                  ->formatStateUsing(fn ($state, OrderItem $record): ?string => Money::format(
+                    $state ?? (float) $record->unit_price * $record->quantity
+                  )),
               ])
-              ->columns(['default' => 1, 'md' => 3, 'xl' => 5]),
+              ->columns(['default' => 1, 'md' => 3, 'xl' => 6]),
           ]),
       ]);
   }

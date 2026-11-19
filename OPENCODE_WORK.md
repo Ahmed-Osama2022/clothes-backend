@@ -645,15 +645,16 @@ now-unused `Illuminate\Http\Request` import; the doc entry, the
 comment that referenced it are gone too.
 
 ### 3. Email is validated as a real email address
-`email` uses `email:rfc` in both `RegisterRequest` and `LoginRequest`, so all
-four endpoints run the RFC 5322 parser instead of the looser `filter_var()`
-check. DNS verification (`email:rfc,dns`) is deliberately not used: it would
-add a network round-trip (and a flaky dependency) to sign-up, login and the
-test suite. A dotless domain such as `sara@example` is RFC-valid and therefore
-accepted; malformed values (`sara@`, `sara@@example.com`,
-`sara hassan@example.com`, `sara@exa_mple.com`) answer 422 before any user row
-is created. Each endpoint keeps its own request file (`RegisterRequest`,
-`LoginRequest`), which is where the rules live.
+`email` uses `email:rfc,dns` in both `RegisterRequest` and `LoginRequest`, so
+every auth endpoint checks the RFC 5322 shape **and** that the domain can
+actually receive mail (MX/A record) before creating an account or checking a
+credential. The trade-off is one DNS lookup per attempt. Malformed values
+(`sara@`, `sara@@example.com`, `sara hassan@example.com`,
+`sara@exa_mple.com`) answer 422 before any user row is created; a
+syntactically valid address on a dead domain (e.g. `@example.com`, which has a
+null MX) is rejected the same way. Auth fixtures use `sara@gmail.com`, so the
+suite depends on a working resolver. Each endpoint keeps its own request file
+(`RegisterRequest`, `LoginRequest`), which is where the rules live.
 
 ### 4. Register still provisions the `customer` role
 `AuthController@register` creates the user, resolves the role with
@@ -663,7 +664,7 @@ created by self-registration.
 
 ### 5. Docs + tests
 `docs/api/v1.php` keeps a single "Authentication" group with the four
-endpoints; both `email` parameters state the RFC 5322 requirement, and the
+endpoints; both `email` parameters state the RFC 5322 + DNS requirement, and the
 group/top-level descriptions now say the SPA uses the same routes (no alias
 family, no CSRF step). `BACKEND_HANDOFF.md`, `API_DESIGN.md` and the Arabic
 handoff (`BACKEND_HANDOFF_AR.md`, which still described `/api/auth/*` plus a
@@ -691,3 +692,71 @@ and `/api/user` are gone. Full suite: **70 passed / 313 assertions**.
 - `bootstrap/app.php` now returns `{success:false,message,status}` for generic API
   errors while the documented 401/404 bodies stay `{message,status}` — the two
   envelopes should be reconciled (docs follow the latter).
+
+---
+
+## Session 12 — Shipping charges + history-safe orders
+
+### 1. Delivery is a rate table, not a client input
+- New `shipping_zones` table (`name_en`, `name_ar`, `fee`, `free_over`, `is_active`,
+  `sort_order`) + `App\Models\ShippingZone` with `active()` scope, localized
+  `displayName()` and `feeFor($subtotal)` (threshold is inclusive; `null`
+  `free_over` = never free).
+- `GET /api/v1/shipping-zones` is public and returns only active zones, ordered by
+  `sort_order` then `id`; `name` follows `?lang`, money is a decimal string.
+- `ShippingZoneFactory`, `ShippingZoneSeeder` (5 Egyptian regions) and
+  `DatabaseSeeder` wiring (zones are seeded before orders).
+- Filament: `ShippingZoneResource` (list/create/edit, reorderable, searchable in
+  both translations) + `ShippingZonePolicy` (admin-only). Labels and the
+  `free_over` helper live in `lang/{en,ar}/admin.php`.
+
+### 2. Checkout snapshots the delivery charge
+- `StoreOrderRequest` now requires an **active** `shipping_zone_id`
+  (`Rule::exists(...)->where('is_active', true)`), with localized messages under
+  `validation.custom.shipping_zone_id`.
+- `OrderController@store` re-reads the zone inside the transaction, resolves the
+  fee from `feeFor(subtotal)` (the client never sends an amount), and stores the
+  localized labels so renaming/deleting a zone cannot rewrite an order.
+
+### 3. Orders are financial records
+- Migration `2026_11_19_100100_add_shipping_and_number_to_orders_table`:
+  `number` (`ORD-<year>-<6-digit id>`, assigned by the `Order` model's `created`
+  event), `subtotal`, `shipping_amount`, `discount_amount`,
+  `shipping_label_en/ar`, `shipping_zone_id` (`nullOnDelete`), `softDeletes`,
+  `(status, created_at)` + `(user_id, created_at)` indexes, and `user_id`
+  relaxed to nullable + `nullOnDelete` (deleting a customer no longer wipes
+  their orders). Existing rows are backfilled.
+- Migration `2026_11_19_100200_make_order_items_history_safe`:
+  `order_items.product_id` becomes nullable + `nullOnDelete` (was cascade), plus
+  `product_name`, `variant_label`, `sku` and stored `line_total` snapshots.
+- `total_amount = subtotal + shipping_amount - discount_amount`; the API emits
+  `number`, `subtotal`, `shippingAmount`, `shippingLabel`, `discountAmount`, and
+  the line snapshots.
+- Factories/seeders updated: `OrderFactory::withZone()` keeps the totals
+  coherent, `OrderItemFactory` copies product/label/SKU from the chosen variant
+  and stores `line_total`, `OrderItemSeeder` recomputes the order totals from
+  its lines.
+
+### 4. Filament order screens
+`OrdersTable`/`OrderInfolist`/`OrderForm`/`ItemsRelationManager` now show the
+order number (also used by global search), subtotal, delivery zone label,
+delivery charge, discount and line totals; the order lines are read-only.
+
+### 5. Docs + tests
+- `docs/api/v1.php`: new public "Delivery" group for `GET /shipping-zones`, and
+  the Orders group/examples updated for `number`, the money breakdown, the
+  frozen shipping label and `shipping_zone_id`; DELETE is documented as a soft
+  delete.
+- `OrderEndpointTest` grew to 28 tests: fee below the threshold, free shipping
+  from the threshold, frozen label/fee after a zone edit, missing/inactive zone
+  → 422, customer deletion keeps orders, product deletion keeps lines with
+  snapshots, order-number format, soft delete + 404 after delete, the
+  public `GET /shipping-zones` (active only, localized, ordered), and the
+  order-item factory snapshot.
+- `AdminPanelTest` covers `/admin/shipping-zones` list/create/edit;
+  `AdminGlobalSearchTest` finds zones by either translation.
+- Auth fixtures now use `sara@gmail.com` so `email:rfc,dns` resolves; the auth
+  suite is green again.
+- Full suite: **77 passed / 370 assertions** (in-memory SQLite). Migrations have
+  **not** been run against the dev database — run `php artisan migrate` when you
+  are ready.

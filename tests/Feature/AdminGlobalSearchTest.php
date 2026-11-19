@@ -9,6 +9,7 @@ use App\Models\Page;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Role;
+use App\Models\ShippingZone;
 use App\Models\User;
 use Filament\Facades\Filament;
 use Filament\Livewire\GlobalSearch;
@@ -166,10 +167,10 @@ class AdminGlobalSearchTest extends TestCase
     // legitimately offers both records.
     $results = $this->search('nora@example.com');
 
-    $this->assertArrayHasKey('#' . $this->order->id, $results);
-    $this->assertStringContainsString('/admin/orders/', $results['#' . $this->order->id]);
+    $this->assertArrayHasKey($this->order->number, $results);
+    $this->assertStringContainsString('/admin/orders/', $results[$this->order->number]);
 
-    $this->assertArrayHasKey('#' . $this->order->id, $this->search('Nora Customer'));
+    $this->assertArrayHasKey($this->order->number, $this->search('Nora Customer'));
   }
 
   public function test_pages_are_found_by_their_arabic_title_and_titled_in_the_panel_language(): void
@@ -181,6 +182,22 @@ class AdminGlobalSearchTest extends TestCase
 
     // `$recordTitleAttribute` is title_en; the heading must still be Arabic.
     $this->assertArrayHasKey('من نحن', $this->search('من نحن', 'ar'));
+  }
+
+  public function test_shipping_zones_are_found_by_either_translation(): void
+  {
+    ShippingZone::factory()->create([
+      'name_en' => 'Cairo & Giza',
+      'name_ar' => 'القاهرة والجيزة',
+      'fee' => '50.00',
+    ]);
+
+    $this->assertArrayHasKey('Cairo & Giza', $this->search('Cairo'));
+
+    $results = $this->search('القاهرة', 'ar');
+
+    $this->assertArrayHasKey('القاهرة والجيزة', $results);
+    $this->assertStringContainsString('/admin/shipping-zones/', $results['القاهرة والجيزة']);
   }
 
   public function test_results_carry_detail_rows_for_disambiguation(): void

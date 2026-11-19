@@ -19,9 +19,13 @@ class OrderItem extends Model
   protected $fillable = [
     'order_id',
     'product_id',
+    'product_name',
+    'variant_label',
+    'sku',
     'product_variant_id',
     'quantity',
     'unit_price',
+    'line_total',
   ];
 
   /**
@@ -34,6 +38,7 @@ class OrderItem extends Model
     return [
       'quantity' => 'integer',
       'unit_price' => 'decimal:2',
+      'line_total' => 'decimal:2',
     ];
   }
 
