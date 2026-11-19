@@ -187,7 +187,7 @@ return [
     'email' => [
       'required' => 'Please enter your email address.',
       'string' => 'The email address must be text.',
-      'email' => 'Enter a valid email address, for example sara@example.com.',
+      'email' => 'Enter a valid email address.',
       'max' => 'The email address may not be longer than 255 characters.',
       'unique' => 'An account with this email already exists. Try logging in instead.',
     ],
