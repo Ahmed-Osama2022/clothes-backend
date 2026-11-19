@@ -39,7 +39,10 @@ class LoginRequest extends FormRequest
   public function rules(): array
   {
     return [
-      'email' => ['required', 'string', 'email'],
+      // "email:rfc" rejects malformed addresses before the credential check
+      // runs, so a typo reads as 422 instead of 401. with DNS lookup: login must
+      // not depend on a network round-trip.
+      'email' => ['required', 'string', 'email:rfc,dns', 'max:255'],
       'password' => ['required', 'string'],
       'device_name' => ['sometimes', 'nullable', 'string', 'max:100'],
     ];

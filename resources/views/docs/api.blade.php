@@ -341,8 +341,8 @@
 
           @foreach ($group['endpoints'] as $endpoint)
             @php
-              // A group shares one base, but a legacy route can override it
-              // (e.g. GET /api/user next to the versioned /api/v1/auth/*).
+              // A group shares one base, but an endpoint can override it when
+              // it is mounted outside the version prefix.
               $base = $endpoint['base'] ?? $group['base'] ?? $spec['base_url'];
             @endphp
             <details class="card" id="{{ $anchorFor($endpoint) }}">

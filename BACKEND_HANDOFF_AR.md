@@ -129,14 +129,19 @@ Slugs المطلوبة (ازرعها بالضبط، لأن روابط الواج
 
 ## 6. مسارات API (كلها JSON)
 
-### المصادقة — Sanctum SPA
+### المصادقة — Sanctum (رموز Bearer، وليس جلسات)
+
 | الطريقة | المسار | الغرض |
 |---|---|---|
-| GET | `/sanctum/csrf-cookie` | تهيئة كوكي CSRF (تستدعيه الواجهة قبل طلبات المصادقة) |
-| GET | `/api/auth/me` | المستخدم الحالي |
-| POST | `/api/auth/login` | `{ email, password }` |
-| POST | `/api/auth/register` | `{ name, email, password }` |
-| POST | `/api/auth/logout` | إنهاء الجلسة (`Accept: application/json`) |
+| POST | `/api/v1/auth/register` | `{ name, email, password, password_confirmation[, device_name] }` → `201` + مستخدم بدور `customer` + رمز |
+| POST | `/api/v1/auth/login` | `{ email, password[, device_name] }` → `200` + رمز (`401` عند بيانات خاطئة) |
+| GET | `/api/v1/auth/me` | المستخدم الحالي مع أدواره |
+| POST | `/api/v1/auth/logout` | إبطال الرمز المستخدم في الطلب فقط (`204`) |
+
+الاستجابة: `{ "data": { "user": {...}, "token": "id|plainText", "tokenType": "Bearer" } }`.
+تحفظ الواجهة الرمز وترسله في كل طلب محمي كـ `Authorization: Bearer <token>`.
+لا يوجد تدفق كوكي/CSRF ولا حاجة لـ `/sanctum/csrf-cookie`، ولا توجد مسارات `/customer/*` منفصلة:
+هذه المسارات الأربعة هي واجهة المصادقة الوحيدة وتخدم متجر الـ SPA أيضًا.
 
 ### الكتالوج / المحتوى
 | الطريقة | المسار | الاستعلام | الغرض |

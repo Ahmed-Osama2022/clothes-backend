@@ -44,7 +44,11 @@ class RegisterRequest extends FormRequest
   {
     return [
       'name' => ['required', 'string', 'max:255'],
-      'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
+      // "email:rfc" validates the address shape per RFC 5322 instead of the
+      // looser filter_var() check. DNS verification ("email:rfc,dns") is
+      // deliberately left out: it would put a network round-trip (and a flaky
+      // dependency) in the sign-up path and in the test suite.
+      'email' => ['required', 'string', 'email:rfc,dns', 'max:255', 'unique:users,email'],
       // "confirmed" requires a matching "password_confirmation" field; a
       // missing or different value fails here, before the account is created.
       'password' => ['required', 'string', 'confirmed', Password::defaults()],

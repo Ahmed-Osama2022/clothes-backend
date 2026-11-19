@@ -140,13 +140,13 @@ Frontend cart is localStorage-only today. If you add server-side carts later: `i
 | POST | `/api/v1/auth/login` | `{ email, password }` → `200`, token (`401` on bad credentials) |
 | POST | `/api/v1/auth/logout` | revoke the token used for the call (`204`) |
 | GET | `/api/v1/auth/me` | current user + `roles` |
-| GET | `/api/user` | legacy skeleton route (raw model, no version prefix) |
 
 Auth responses are `{ "data": { "user": {...}, "token": "id|plainText", "tokenType": "Bearer" } }`;
-send `Authorization: Bearer <token>` on protected calls. The SPA cookie/CSRF flow
-(`withCredentials`, `/sanctum/csrf-cookie`) is **not** enabled yet — that needs
-`statefulApi()` plus CORS credentials, so clients should store the bearer token.
-`GET /sanctum/csrf-cookie` still exists but is not part of this flow.
+send `Authorization: Bearer <token>` on protected calls. The storefront SPA uses these
+same routes and stores the bearer token; there is no `/customer/*` alias family. The SPA
+cookie/CSRF flow (`withCredentials`, `/sanctum/csrf-cookie`) is **not** enabled — that
+needs `statefulApi()` plus CORS credentials. `GET /sanctum/csrf-cookie` still exists but
+is not part of this flow.
 
 Error language follows `?lang=en|ar` (validation 422 and auth 401 included); the app
 default is Arabic (`APP_LOCALE=ar`), so pass `?lang=en` for English bodies.

@@ -77,12 +77,13 @@ gallery is repeated across its sizes. To keep the product payloads small:
 | POST | `/api/v1/auth/login` | `{email,password[,device_name]}` → `200` token; `401` for unknown email *and* wrong password; throttled 6/min |
 | POST | `/api/v1/auth/logout` | auth; revokes only the token used for the call → `204` |
 | GET | `/api/v1/auth/me` | auth; user + `roles` in the camelCase `UserResource` shape |
-| GET | `/api/user` | legacy Laravel skeleton route, outside v1; raw user model, no roles |
 | POST | `/api/v1/auth/forgot-password` | not registered (optional) |
 | POST | `/api/v1/auth/reset-password` | not registered (optional) |
 
 New tokens are returned once as `{ "data": { "user": {...}, "token": "id|plainText", "tokenType": "Bearer" } }`;
-clients send `Authorization: Bearer <token>`.
+clients send `Authorization: Bearer <token>`. These four routes are the **only** auth
+surface: the storefront SPA signs up and in here as well (it gets the `customer` role)
+and stores the bearer token — there is no `/customer/*` family and no cookie/CSRF step.
 
 Validation (422) and auth (401) messages are translated (`lang/en`, `lang/ar`) and follow
 `?lang=en|ar`, like the content endpoints; without it the `APP_LOCALE` default applies.

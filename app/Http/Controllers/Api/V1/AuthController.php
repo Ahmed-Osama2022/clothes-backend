@@ -25,7 +25,7 @@ use Laravel\Sanctum\PersonalAccessToken;
 class AuthController extends Controller
 {
   /**
-   * Create a customer account and sign it in.
+   * Create a customer account and sign it in (also the storefront SPA sign-up).
    *
    * New accounts always get the `customer` role: admins are provisioned by
    * seeding/another admin, never by self-registration.
@@ -34,6 +34,8 @@ class AuthController extends Controller
   {
     $user = User::create($request->safe()->only(['name', 'email', 'password']));
 
+    // firstOrCreate: reuse the seeded role row instead of duplicating it when
+    // the shop database is already set up.
     $role = Role::firstOrCreate(['name' => 'customer']);
     $user->roles()->syncWithoutDetaching([$role->id]);
 
@@ -41,7 +43,7 @@ class AuthController extends Controller
   }
 
   /**
-   * Exchange email + password for a personal access token.
+   * Exchange email + password for a personal access token (also SPA sign-in).
    *
    * A single generic message is returned for both "unknown email" and "wrong
    * password" so the endpoint cannot be used to enumerate accounts.

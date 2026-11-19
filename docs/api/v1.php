@@ -13,13 +13,15 @@
 return [
   'title' => 'Clothes Shop API',
   'version' => 'v1',
-  'updated_at' => '2026-11-15',
+  'updated_at' => '2026-11-19',
   'base_url' => '/api/v1',
   'description' => 'Read-only JSON catalog API for the bilingual (EN/AR) clothes storefront. '
     . 'Every response is JSON with a top-level "data" key: an object for a single '
     . 'resource, an array for a collection. Authentication is Sanctum bearer-token based: '
     . 'register/login return a token that protected routes expect as Authorization: Bearer. '
-    . 'Catalog and content routes are public.',
+    . 'The storefront SPA uses the same /auth/register and /auth/login routes: it stores the token '
+    . 'from the JSON body and sends it as a bearer header (no CSRF cookie involved), so it gets the '
+    . '"customer" role and everything a signed-in customer can do. Catalog and content routes are public.',
 
   'conventions' => [
     [
@@ -936,7 +938,9 @@ return [
         . 'POST /auth/logout revokes the token it was called with, so signing out of one device leaves the '
         . 'others signed in. ?lang=en|ar selects the language of the user and error messages. '
         . 'A missing or invalid token answers 401 with '
-        . '{ "message": "Authentication required. Please login first", "status": 401 }.',
+        . '{ "message": "Authentication required. Please login first", "status": 401 }. '
+        . 'This is the only auth surface: the storefront SPA signs up and in here too, receiving the '
+        . '"customer" role and a bearer token it keeps in client storage.',
       'endpoints' => [
         [
           'method' => 'POST',
@@ -967,7 +971,8 @@ return [
               'in' => 'body',
               'type' => 'string',
               'required' => true,
-              'description' => 'Unique login email. Stored lowercase, so it is case-insensitive.',
+              'description' => 'Unique login email. Must be a well-formed RFC 5322 address (validated with the '
+                . 'email:rfc rule, no DNS lookup). Stored lowercase, so it is case-insensitive.',
             ],
             [
               'name' => 'password',
@@ -1054,7 +1059,8 @@ return [
               'in' => 'body',
               'type' => 'string',
               'required' => true,
-              'description' => 'The account email.',
+              'description' => 'The account email. Must be a well-formed RFC 5322 address (validated with the '
+                . 'email:rfc rule, no DNS lookup); normalized to lowercase before the credential check.',
             ],
             [
               'name' => 'password',
@@ -1182,49 +1188,6 @@ return [
                   'createdAt' => '2026-11-01T21:10:00+02:00',
                   'updatedAt' => '2026-11-01T21:10:00+02:00',
                 ],
-              ],
-            ],
-            [
-              'status' => 401,
-              'description' => 'No token/session was sent.',
-              'example' => [
-                'message' => 'Authentication required. Please login first',
-                'status' => 401,
-              ],
-            ],
-          ],
-        ],
-        [
-          'method' => 'GET',
-          'path' => '/user',
-          // Legacy skeleton route outside the /v1 prefix.
-          'base' => '/api',
-          'summary' => 'Current authenticated user (legacy)',
-          'description' => 'The original Laravel skeleton endpoint, kept for clients that already call it. '
-            . 'Returns the raw user model (snake_case timestamps, no roles) and has no version prefix — prefer '
-            . 'GET /api/v1/auth/me, which returns the documented UserResource shape.',
-          'auth' => 'Sanctum',
-          'parameters' => [
-            [
-              'name' => 'lang',
-              'in' => 'query',
-              'type' => 'string (en | ar)',
-              'required' => false,
-              'description' => 'Language of the response, including validation (422) and auth (401) messages. '
-                . 'Defaults to the application locale.',
-            ],
-          ],
-          'responses' => [
-            [
-              'status' => 200,
-              'description' => 'The authenticated user.',
-              'example' => [
-                'id' => 1,
-                'name' => 'Admin',
-                'email' => 'admin@example.com',
-                'email_verified_at' => null,
-                'created_at' => '2026-10-21T00:59:36.000000Z',
-                'updated_at' => '2026-10-21T00:59:36.000000Z',
               ],
             ],
             [

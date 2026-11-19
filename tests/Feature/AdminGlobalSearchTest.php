@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Support\Money;
 use App\Models\Category;
 use App\Models\Order;
 use App\Models\Page;
@@ -194,7 +195,7 @@ class AdminGlobalSearchTest extends TestCase
 
     $this->assertNotNull($productResult);
     $this->assertSame('Shirts', $productResult->details['Category']);
-    $this->assertSame('$24.99', $productResult->details['Price']);
+    $this->assertSame(Money::format('24.99'), $productResult->details['Price']);
   }
 
   public function test_the_top_bar_component_renders_the_matching_record(): void

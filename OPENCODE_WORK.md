@@ -623,6 +623,58 @@ and `جنية مصري 24.99` when `panel_locale` is `ar`.
 
 ---
 
+## Session 11 — One auth family for the SPA, RFC email validation
+
+### 1. Decision: `/api/v1/auth/*` is the only auth surface
+An intermediate `/customer/register` + `/customer/login` alias group was added
+and then removed. `/auth/*` already covers the whole flow — register, login,
+logout, me — and is what the handoff docs promise, so duplicating two of the
+four routes under a second prefix bought nothing: same controller, same rules,
+same throttling. The storefront SPA signs up and in through `/auth/register`
+and `/auth/login`, gets the `customer` role, stores the bearer token from the
+JSON body and sends `Authorization: Bearer <token>` on protected calls. No
+CSRF cookie or session is involved, so a SPA on another origin only depends on
+the API's CORS policy (framework default for `api/*`; the project has no
+`config/cors.php`).
+
+### 2. `GET /api/user` removed
+The Laravel skeleton closure (outside the version prefix, raw user model, no
+roles) was superseded by `GET /api/v1/auth/me`. Route deleted together with the
+now-unused `Illuminate\Http\Request` import; the doc entry, the
+`API_DESIGN.md` / `BACKEND_HANDOFF.md` rows and the `docs/api.blade.php`
+comment that referenced it are gone too.
+
+### 3. Email is validated as a real email address
+`email` uses `email:rfc` in both `RegisterRequest` and `LoginRequest`, so all
+four endpoints run the RFC 5322 parser instead of the looser `filter_var()`
+check. DNS verification (`email:rfc,dns`) is deliberately not used: it would
+add a network round-trip (and a flaky dependency) to sign-up, login and the
+test suite. A dotless domain such as `sara@example` is RFC-valid and therefore
+accepted; malformed values (`sara@`, `sara@@example.com`,
+`sara hassan@example.com`, `sara@exa_mple.com`) answer 422 before any user row
+is created. Each endpoint keeps its own request file (`RegisterRequest`,
+`LoginRequest`), which is where the rules live.
+
+### 4. Register still provisions the `customer` role
+`AuthController@register` creates the user, resolves the role with
+`Role::firstOrCreate(['name' => 'customer'])` (a seeded row is reused, never
+duplicated) and attaches it with `syncWithoutDetaching`. Admins are never
+created by self-registration.
+
+### 5. Docs + tests
+`docs/api/v1.php` keeps a single "Authentication" group with the four
+endpoints; both `email` parameters state the RFC 5322 requirement, and the
+group/top-level descriptions now say the SPA uses the same routes (no alias
+family, no CSRF step). `BACKEND_HANDOFF.md`, `API_DESIGN.md` and the Arabic
+handoff (`BACKEND_HANDOFF_AR.md`, which still described `/api/auth/*` plus a
+CSRF cookie flow) were corrected to `/api/v1/auth/*` bearer-token auth.
+`tests/Feature/AuthEndpointTest.php` covers role assignment/reuse, token auth
+of `/auth/me`, login, logout revoking only the calling token, 401 in both
+languages, duplicate and malformed emails, and asserts `/api/v1/customer/*`
+and `/api/user` are gone. Full suite: **70 passed / 313 assertions**.
+
+---
+
 ## Open items / next steps
 - Apply soft deletes to `Category` and `Product` (step 6) — not done yet.
 - `GET /me/orders` (customer order history) and `POST /orders/{order}/cancel`
