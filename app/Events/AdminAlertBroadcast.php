@@ -45,11 +45,7 @@ class AdminAlertBroadcast implements ShouldBroadcast
    */
   public function broadcastOn(): array
   {
-    $channel = method_exists($this->user, 'receivesBroadcastNotificationsOn')
-      ? $this->user->receivesBroadcastNotificationsOn()
-      : str_replace('\\', '.', $this->user::class) . '.' . $this->user->getKey();
-
-    return [new PrivateChannel($channel)];
+    return [new PrivateChannel($this->user->notificationChannelName())];
   }
 
   /**

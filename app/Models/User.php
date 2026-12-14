@@ -103,6 +103,23 @@ class User extends Authenticatable implements FilamentUser
   }
 
   /**
+   * The private websocket channel this user subscribes to.
+   *
+   * One channel per user, shared by everything that pushes to them: Filament's
+   * bell (`database-notifications.sent`), the admin toast (`admin-alert`) and
+   * the storefront's order-status updates (`order-status-changed`). Mirrors
+   * Filament's own naming so `routes/channels.php` and both clients agree.
+   */
+  public function notificationChannelName(): string
+  {
+    if (method_exists($this, 'receivesBroadcastNotificationsOn')) {
+      return $this->receivesBroadcastNotificationsOn();
+    }
+
+    return str_replace('\\', '.', static::class) . '.' . $this->getKey();
+  }
+
+  /**
    * Only shop admins may open the back office; customers authenticate against
    * the API with Sanctum and never see the panel.
    */

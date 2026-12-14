@@ -8,12 +8,13 @@ use App\Models\User;
 class OrderPolicy
 {
   /**
-   * The shop-wide order list is a back-office view (customers will use their
-   * own history endpoint once it exists).
+   * Any authenticated user may ask for the list; the controller scopes what
+   * they actually receive (admins: the whole shop, customers: their own
+   * orders), so this gate only rejects guests.
    */
   public function viewAny(User $user): bool
   {
-    return $user->isAdmin();
+    return true;
   }
 
   /**

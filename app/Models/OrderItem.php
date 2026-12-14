@@ -2,9 +2,12 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class OrderItem extends Model
 {
@@ -22,11 +25,36 @@ class OrderItem extends Model
     'product_name',
     'variant_label',
     'sku',
+    'image_url',
     'product_variant_id',
     'quantity',
     'unit_price',
     'line_total',
   ];
+
+  /**
+   * Snapshot of the product's primary photo at checkout.
+   *
+   * Stored in the same two shapes the gallery holds — an absolute URL for
+   * seeded photos, a path on the `public` disk for admin uploads — and
+   * normalized to a browsable URL on read (same rule as Image::imageUrl), so
+   * the receipt keeps its picture after the product is deleted, renamed or its
+   * gallery is reordered.
+   */
+  protected function imageUrl(): Attribute
+  {
+    return Attribute::make(
+      get: function (?string $value): ?string {
+        if (blank($value)) {
+          return $value;
+        }
+
+        return Str::startsWith($value, ['http://', 'https://', '//'])
+          ? $value
+          : Storage::disk('public')->url($value);
+      },
+    );
+  }
 
   /**
    * Get the attributes that should be cast.

@@ -25,15 +25,26 @@ class OrderController extends Controller
   private const RELATIONS = ['user', 'items.product', 'items.variant'];
 
   /**
-   * Admin order list, newest first, with the customer and their lines.
+   * Order list, newest first, with the customer and their lines.
+   *
+   * One endpoint, two audiences: an admin gets the whole shop (the back-office
+   * list), a customer gets only their own history (the storefront's orders
+   * page). Scoping happens in the query rather than with a separate endpoint so
+   * the storefront has a single URL to fetch and the payload shape is identical.
    */
-  public function index()
+  public function index(Request $request)
   {
     Gate::authorize('viewAny', Order::class);
+
+    /** @var \App\Models\User $user */
+    $user = $request->user();
 
     $orders = Order::query()
       ->with(self::RELATIONS)
       ->withCount('items')
+      // A customer must never see another customer's order; admins skip the
+      // filter and receive every row.
+      ->when(! $user->isAdmin(), fn ($query) => $query->where('user_id', $user->getKey()))
       ->latest('id')
       ->get();
 
@@ -77,7 +88,10 @@ class OrderController extends Controller
       }
 
       $variants = ProductVariant::query()
-        ->with('product')
+        // `product.images` is eager-loaded once for the whole checkout (not per
+        // line): the primary photo is snapshotted on each order line so the
+        // receipt still renders after the product/gallery is deleted.
+        ->with(['product.images'])
         ->whereIn('id', array_column($lines, 'product_variant_id'))
         ->get()
         ->keyBy('id');
@@ -121,6 +135,8 @@ class OrderController extends Controller
             $variant->size,
           ]))) ?: null,
           'sku' => $variant->sku,
+          // Raw value (URL or public-disk path); OrderItem resolves it on read.
+          'image_url' => $variant->product->images->first()?->getRawOriginal('image_url'),
           'product_variant_id' => $variant->id,
           'quantity' => $quantity,
           'unit_price' => $unitPrice,

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Image;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
@@ -396,6 +397,65 @@ class OrderEndpointTest extends TestCase
     );
   }
 
+  public function test_checkout_snapshots_the_products_primary_photo_on_each_line(): void
+  {
+    $variant = $this->variant(['quantity' => 5]);
+    $product = $variant->product;
+
+    // Inserted out of order on purpose: `sort_order` picks the primary photo,
+    // not the id.
+    Image::factory()->for($product, 'imageable')->create([
+      'image_url' => 'https://example.test/second.jpg',
+      'sort_order' => 20,
+    ]);
+    Image::factory()->for($product, 'imageable')->create([
+      'image_url' => 'https://example.test/first.jpg',
+      'sort_order' => 0,
+    ]);
+
+    $this->actingAs($this->userWithRole('customer'), 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+        'shipping_zone_id' => $this->zone()->id,
+      ])
+      ->assertCreated()
+      ->assertJsonPath('data.items.0.image', 'https://example.test/first.jpg');
+  }
+
+  public function test_the_receipt_keeps_its_photo_after_the_product_is_deleted(): void
+  {
+    // A line is a receipt: deleting the catalog row (panel "delete product")
+    // nulls the FKs and drops the relation, but the snapshot must survive —
+    // including the photo, which the API otherwise cannot serve any more.
+    $customer = $this->userWithRole('customer');
+    $variant = $this->variant(['quantity' => 5]);
+    $product = $variant->product;
+    $productName = $product->name;
+
+    Image::factory()->for($product, 'imageable')->create([
+      'image_url' => 'https://example.test/tee.jpg',
+    ]);
+
+    $orderId = $this->actingAs($customer, 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 2]],
+        'shipping_zone_id' => $this->zone()->id,
+      ])
+      ->assertCreated()
+      ->json('data.id');
+
+    $product->delete();
+
+    $this->actingAs($customer, 'sanctum')
+      ->getJson("/api/v1/orders/{$orderId}")
+      ->assertOk()
+      // Catalog is gone (relation null), the receipt is not.
+      ->assertJsonPath('data.items.0.product', null)
+      ->assertJsonPath('data.items.0.productName', $productName)
+      ->assertJsonPath('data.items.0.quantity', 2)
+      ->assertJsonPath('data.items.0.image', 'https://example.test/tee.jpg');
+  }
+
   public function test_admin_can_list_every_order(): void
   {
     Order::factory()->count(3)->create();
@@ -411,11 +471,32 @@ class OrderEndpointTest extends TestCase
       ->assertJsonPath('data.0.customer.id', fn ($id) => is_int($id));
   }
 
-  public function test_customer_cannot_list_every_order(): void
+  public function test_customer_lists_only_their_own_orders(): void
   {
+    $customer = $this->userWithRole('customer');
+    $otherCustomer = $this->userWithRole('customer');
+
+    $mine = Order::factory()->count(2)->create(['user_id' => $customer->id]);
+    Order::factory()->create(['user_id' => $otherCustomer->id]);
+
+    $this->actingAs($customer, 'sanctum')
+      ->getJson('/api/v1/orders')
+      ->assertOk()
+      // Same endpoint as the back office, scoped by the controller: only this
+      // customer's two orders come back, newest first.
+      ->assertJsonCount(2, 'data')
+      ->assertJsonPath('data.0.id', $mine->last()->id)
+      ->assertJsonPath('data.1.id', $mine->first()->id)
+      ->assertJsonPath('data.0.customer.id', $customer->id);
+  }
+
+  public function test_customer_without_orders_gets_an_empty_list(): void
+  {
+    // Not a 404: an empty history is a valid answer for a signed-in shopper.
     $this->actingAs($this->userWithRole('customer'), 'sanctum')
       ->getJson('/api/v1/orders')
-      ->assertStatus(403);
+      ->assertOk()
+      ->assertJsonCount(0, 'data');
   }
 
   public function test_guest_cannot_list_orders(): void

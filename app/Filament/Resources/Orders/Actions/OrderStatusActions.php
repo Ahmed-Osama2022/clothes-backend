@@ -68,11 +68,13 @@ class OrderStatusActions
           ->native(false),
       ])
       ->action(function (Collection $records, array $data): void {
-        // One UPDATE for the whole selection; Eloquent still refreshes
-        // updated_at, and the status is the only column that changes.
+        // Per-model saves instead of one mass UPDATE: the `updated` model event
+        // is what notifies each customer (OrderObserver), and a query builder
+        // update would bypass it silently.
         Order::query()
           ->whereKey($records->modelKeys())
-          ->update(['status' => $data['status']]);
+          ->get()
+          ->each(fn (Order $order) => $order->update(['status' => $data['status']]));
       })
       ->deselectRecordsAfterCompletion()
       ->successNotificationTitle(__('admin.messages.status_changed_bulk'));

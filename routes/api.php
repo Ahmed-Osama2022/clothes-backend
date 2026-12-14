@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BannerController;
 use App\Http\Controllers\Api\V1\CategoryController;
 use App\Http\Controllers\Api\V1\ShippingZoneController;
+use Illuminate\Broadcasting\BroadcastController;
 use Illuminate\Support\Facades\Route;
 
 // API_v1 Routes
@@ -50,6 +51,18 @@ Route::group(['prefix' => 'v1', 'namespace' => "App\Http\Controllers\Api\V1"], f
 
   // Static content pages (aggregated for the Vue SPA and the Flutter app).
   Route::get('about', [AboutController::class, 'show'])->name('api.v1.about');
+
+  // Private-channel authorization for the storefront.
+  //
+  // The panel already exposes the session-based `/broadcasting/auth` (registered
+  // by withBroadcasting), but a Sanctum-token client has no session cookie, so
+  // it needs the same handshake through the API guard. Echo calls this with
+  // "Authorization: Bearer <token>" and the channel callback in routes/channels
+  // decides who may subscribe. Lives under /api/v1 so the SPA can reuse its one
+  // base URL, and under `api/*` so CORS already covers it.
+  Route::post('broadcasting/auth', [BroadcastController::class, 'authenticate'])
+    ->middleware('auth:sanctum')
+    ->name('api.v1.broadcasting.auth');
 });
 
 

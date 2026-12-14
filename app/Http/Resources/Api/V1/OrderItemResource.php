@@ -36,6 +36,10 @@ class OrderItemResource extends JsonResource
       'productName' => $this->product_name,
       'variantLabel' => $this->variant_label,
       'sku' => $this->sku,
+      // Primary photo captured at checkout (resolved to a browsable URL by the
+      // model). Stays valid after the product is deleted, so receipts never
+      // depend on the catalog; null when the product had no photo.
+      'image' => $this->image_url,
       // Compact nested snapshots: enough to render an order row without
       // pulling the full ProductResource (images, variants) per line.
       'product' => $this->whenLoaded('product', fn ($product) => $product ? [

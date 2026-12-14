@@ -1072,3 +1072,146 @@ an idle panel now sends **no periodic requests at all**.
   `php artisan reverb:start`.
 - `Notifications.md` rewritten for the websocket architecture (diagram, flows,
   new files 4.10/4.11, rewritten 4.12, operations, trade-offs, file map).
+
+## Session 20 — Customer order tracking (list + live status over Reverb)
+
+The customer side of the panel notifications: a shopper can see **their own**
+orders and gets a websocket push when an admin changes a status. Same channel
+naming, same daemons, no polling.
+
+### Backend (`clothes-backend`)
+
+- `app/Events/OrderStatusChanged.php` (new): `ShouldBroadcast` (queued) event;
+  `broadcastOn()` → `PrivateChannel($order->user->notificationChannelName())`,
+  `broadcastAs()` → `order-status-changed`, payload
+  `{ orderId, number, status, previousStatus, updatedAt }` (no translated label —
+  the client translates the status code).
+- `app/Observers/OrderObserver.php` (new): `updated()` skips unless
+  `wasChanged('status')`, skips `user_id === null` (deleted account keeps history)
+  and dispatches the event with `getOriginal('status')`. Registered with
+  `#[ObservedBy([OrderObserver::class])]` on `Order`, so panel row actions, the
+  bulk action, the edit page and `PUT /api/v1/orders/{order}` share one trigger.
+- `OrderStatusActions::bulk()`: mass `UPDATE` → per-model `update()`, because a
+  query-builder update fires no model events.
+- `User::notificationChannelName()` (new): single source of the channel name
+  (mirrors Filament's `receivesBroadcastNotificationsOn()`); `AdminAlertBroadcast`
+  now delegates to it.
+- `OrderController::index()`: role-aware — admins get every order, customers get
+  `where('user_id', …)`; `OrderPolicy::viewAny()` now only rejects guests.
+- `routes/api.php`: `POST /api/v1/broadcasting/auth` →
+  `BroadcastController@authenticate` behind `auth:sanctum` (the token twin of the
+  panel's session handshake), under `api/*` so CORS already covers it.
+- Tests: `tests/Feature/OrderStatusBroadcastTest.php` (13 tests — trigger,
+  payload, channel, queued-not-now, no-op saves, null owner, row action, bulk
+  per-order, admin API, token channel auth 200/403/401, customer cannot update);
+  `OrderEndpointTest` — "customer cannot list" became "customer lists only their
+  own" + empty-list case. Full suite: **135 passed / 672 assertions**.
+- `docs/api/v1.php`: `GET /orders` re-documented (admin all / customer own, 403
+  removed), new **Realtime (WebSockets)** group with `POST /broadcasting/auth`,
+  the now-implemented `/me/orders` planned entry dropped.
+- `Notifications.md`: §2.4 customer flow, §4.17/§4.18 (event + observer, verbatim),
+  §5.2 `index()` scope, §5.5 `notificationChannelName()`, §5.10–5.13, §6.3 config
+  keys + storefront note, §6.7 Echo/Vue snippet, §10 file map, status line.
+
+### Storefront (`clothes-frontend`, separate repo)
+
+- `npm i laravel-echo pusher-js` (official Laravel packages).
+- `src/lib/echo.js` (new): one Reverb Echo instance, ws/wss only, bearer
+  `authEndpoint` `{API}/broadcasting/auth`; empty `VITE_REVERB_APP_KEY` disables
+  the socket without breaking the page.
+- `src/stores/orders.js` (new): `GET /orders` (locale-aware, no polling) +
+  `connect()`/`disconnect()` around `private-App.Models.User.{id}` and
+  `.order-status-changed`; patches the cached row and toasts
+  `orders.statusChanged`.
+- `src/components/OrderStatusBar.vue` (new): in-flow slim strip (newest order +
+  status pill, expandable to 4 more); hidden for guests/no orders.
+- `src/views/OrdersView.vue` (new) + `/orders` route (`requiresAuth`): skeleton /
+  error+retry / empty / order cards with frozen line snapshots.
+- `src/utils/orderStatus.js` (new): status enum + badge colours shared by bar,
+  page and store; `src/api/orders.js` gains `fetchOrders()`.
+- Navbar link (desktop + dynamic mobile list), `orders.*` + `nav.orders` keys in
+  `en.js`/`ar.js`, `VITE_REVERB_*` in `.env` and `.env.example`.
+- Verified without `npm run build`: `node --check`, `@vue/compiler-sfc`
+  parse/compile of the touched SFCs, tailwind CLI compile, backend suite green.
+- `Report.md` (frontend, local notes): routes table, API table, gaps, new §13.
+
+### Still pending
+
+- `php artisan reverb:start` is not running; the queue worker predates
+  `BROADCAST_CONNECTION=reverb` → `php artisan queue:restart`.
+- `.env.example` (backend) still says `BROADCAST_CONNECTION=log` — protected file.
+- Nothing committed in either repo.
+
+## Session 21 — Receipt photos, order detail page, browser notifications
+
+An order line is a receipt, not a link: the last thing still read through the
+catalog was the product photo. Snapshotted it on the line, so deleting a product
+never leaves a receipt without its picture, then built the storefront's order
+detail page on top of it and made the status push raise a real OS notification.
+
+### Backend (`clothes-backend`)
+
+- `database/migrations/2026_12_15_100000_add_image_url_to_order_items_table.php`
+  (new, **applied**): nullable `image_url` after `sku` + a chunked backfill from
+  each product's primary image (`sort_order`, then `id`) — **50/50 rows** filled.
+  `down()` drops the column.
+- `OrderItem`: `image_url` added to `$fillable`; `imageUrl` accessor resolves the
+  raw value exactly like `Image::imageUrl` (absolute URL passes through, a
+  public-disk path becomes `Storage::disk('public')->url(...)`).
+- `OrderController::store()`: eager-loads `product.images` **once** for the whole
+  checkout and stores `getRawOriginal('image_url')` on each line (raw value, the
+  accessor resolves it on read).
+- `OrderItemResource`: new `image` field (null when the product had no photo).
+- Tests (`OrderEndpointTest`): checkout snapshots the primary photo (`sort_order`
+  wins over insertion order) and the receipt keeps its photo after
+  `$product->delete()` (product relation null, name/qty/image intact).
+  Full suite: **137 passed / 680 assertions**.
+- `docs/api/v1.php`: `image` added to every order-item example (5 samples), the
+  group description says the frozen receipt now includes the photo.
+- `Notifications.md`: new §2.5 (storefront browser notifications), §8 updated
+  (open-tab `Notification` path vs. the closed-tab web push roadmap).
+
+### Storefront (`clothes-frontend`, separate repo)
+
+- `src/utils/image.js` (new): `thumbUrl()` / `thumbSrcSet()` rewrite Unsplash
+  `w`/`h`/`q` to the rendered size (48×60 → 720×900), every other host passes
+  through — the server never resizes anything.
+- `src/components/OrderItemThumb.vue` (new): 4:5 lazy thumbnail, explicit
+  width/height (no CLS), `decoding="async"`, 2x `srcset`, neutral icon tile when
+  the snapshot is missing or the file is gone.
+- `src/components/OrderStatusPill.vue` (new): one badge shared by bar, list and
+  detail page.
+- `src/views/OrderDetailView.vue` (new) + `/orders/:id` route (`requiresAuth`):
+  header, item rows with click-to-zoom photo (720px rendition, Escape/backdrop
+  close), summary card with server-computed totals, four-step progress timeline,
+  `cancelled` side notice, skeleton / outage (`ErrorState` + auto-retry) /
+  not-found states. One `GET /orders/{id}` per visit, skipped when the list
+  already holds the order in the same language.
+- `src/api/orders.js`: `fetchOrder(id)`; `src/stores/orders.js`: `current*` state,
+  `loadOrder()` / `retryOrder()`, `applyStatusChange()` now patches the open
+  receipt as well and delegates the OS notification, toast only when the tab is
+  visible; `reset()` clears the detail state.
+- `src/lib/notifications.js` + `src/stores/notifications.js` (new): permission
+  state, `ask()`, `notifyOrderStatus()` (`tag: order-{id}`, click → focus +
+  `/orders/{id}`), `reset()` on logout; dismissal in `sessionStorage`, cleared on
+  logout so every sign-in asks again.
+- `src/components/NotificationPrompt.vue` (new, mounted in `App.vue`): slim
+  "Enable notifications / Not now" bar, asks only while the permission is
+  `default`, short delay after sign-in, toast on grant, hint when blocked.
+- `OrdersView` / `OrderStatusBar`: cards and bar rows now link to `/orders/{id}`
+  and use the shared pill; the list rows show the snapshot thumbnail.
+- `orders.detail.*` + `orders.notifications.*` keys added to `en.js` and `ar.js`.
+- Verified without `npm run build`: `node --check`, `@vue/compiler-sfc`
+  parse+compile, `vite.ssrLoadModule` (no cycles), a temporary Pinia driver
+  replaying a status push (list + receipt patched, notification tag/title, no
+  toast while hidden, denial suppresses, dismissal cleared on logout, no refetch
+  when cached) and `tailwindcss --minify` class generation.
+
+### Still pending
+
+- The file-behind-the-snapshot case: if an upload is removed from `/storage` the
+  URL 404s — the UI falls back to a placeholder tile. Soft-deleting products
+  instead of hard-deleting is still an open, larger decision.
+- Closed-tab notifications need a service worker + VAPID web push (§8 of
+  `Notifications.md`); the storefront path only needs an open tab.
+- Nothing committed in either repo.

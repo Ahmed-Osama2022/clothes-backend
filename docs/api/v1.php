@@ -454,17 +454,21 @@ return [
       'name' => 'Orders',
       'slug' => 'orders',
       'description' => 'Checkout and order history. Every order belongs to a customer, so the whole group requires '
-        . 'a Sanctum token: customers place and read their own orders, admins manage every order. Orders are '
+        . 'a Sanctum token: customers place and read their own orders (the list is scoped server-side), admins '
+        . 'manage every order. Orders are '
         . 'financial records: the number, the money breakdown, the delivery label/fee and every line snapshot are '
-        . 'frozen at checkout and never change when catalog or shipping data is edited.',
+        . 'frozen at checkout and never change when catalog or shipping data is edited — including the line '
+        . 'photo (`image`), so deleting a product never leaves a receipt without its picture.',
       'endpoints' => [
         [
           'method' => 'GET',
           'path' => '/orders',
-          'summary' => 'List every order (admin)',
-          'description' => 'Returns all orders newest first, each with its number, customer, line items and an itemsCount. '
-            . 'A customer only sees their own orders through GET /orders/{order}; a shop-wide list is admin-only.',
-          'auth' => 'Sanctum (admin only)',
+          'summary' => 'List orders (admins: all, customers: their own)',
+          'description' => 'Returns orders newest first, each with its number, customer, line items and an itemsCount. '
+            . 'The scope follows the caller: an admin receives every order, a customer only their own — the filter '
+            . 'is applied in the query, so a customer can never read another customer\'s history. A customer with '
+            . 'no orders gets an empty array (200), not 404.',
+          'auth' => 'Sanctum',
           'parameters' => [
             [
               'name' => 'lang',
@@ -477,7 +481,7 @@ return [
           'responses' => [
             [
               'status' => 200,
-              'description' => 'All orders, newest first.',
+              'description' => 'Orders, newest first. Admins get all of them; customers get only their own (same shape).',
               'example' => [
                 'data' => [
                   [
@@ -506,6 +510,7 @@ return [
                         'productName' => 'Classic White Tee',
                         'variantLabel' => 'White / M',
                         'sku' => 'CLASSIC-WHITE-TEE-M-WHITE',
+                        'image' => 'https://api.clothes.test/storage/shop/uploads/classic-white-tee.jpg',
                         'product' => [
                           'id' => 7,
                           'slug' => 'classic-white-tee',
@@ -530,6 +535,7 @@ return [
                         'productName' => 'Boutique Blazer',
                         'variantLabel' => 'Navy / L',
                         'sku' => 'BOUTIQUE-BLAZER-L-NAVY',
+                        'image' => 'https://api.clothes.test/storage/shop/uploads/boutique-blazer.jpg',
                         'product' => [
                           'id' => 9,
                           'slug' => 'boutique-blazer',
@@ -558,11 +564,6 @@ return [
                 'message' => 'Authentication required. Please login first',
                 'status' => 401,
               ],
-            ],
-            [
-              'status' => 403,
-              'description' => 'Authenticated, but not an admin.',
-              'example' => ['message' => 'This action is unauthorized.'],
             ],
           ],
         ],
@@ -640,6 +641,7 @@ return [
                       'productName' => 'Classic White Tee',
                       'variantLabel' => 'White / M',
                       'sku' => 'CLASSIC-WHITE-TEE-M-WHITE',
+                      'image' => 'https://api.clothes.test/storage/shop/uploads/classic-white-tee.jpg',
                       'product' => [
                         'id' => 7,
                         'slug' => 'classic-white-tee',
@@ -743,6 +745,7 @@ return [
                       'productName' => 'Classic White Tee',
                       'variantLabel' => 'White / M',
                       'sku' => 'CLASSIC-WHITE-TEE-M-WHITE',
+                      'image' => 'https://api.clothes.test/storage/shop/uploads/classic-white-tee.jpg',
                       'product' => [
                         'id' => 7,
                         'slug' => 'classic-white-tee',
@@ -841,6 +844,7 @@ return [
                       'productName' => 'Classic White Tee',
                       'variantLabel' => 'White / M',
                       'sku' => 'CLASSIC-WHITE-TEE-M-WHITE',
+                      'image' => 'https://api.clothes.test/storage/shop/uploads/classic-white-tee.jpg',
                       'product' => [
                         'id' => 7,
                         'slug' => 'classic-white-tee',
@@ -1418,6 +1422,68 @@ return [
         ],
       ],
     ],
+    [
+      'name' => 'Realtime (WebSockets)',
+      'slug' => 'realtime',
+      'description' => 'Private-channel authorization for Laravel Echo over Reverb. The panel subscribes with its '
+        . 'session (POST /broadcasting/auth, registered by withBroadcasting); API clients send a Sanctum token to '
+        . 'POST /api/v1/broadcasting/auth instead. Every authenticated user owns exactly one private channel, '
+        . '`App.Models.User.{id}`, where the events land: `order-status-changed` for customers (pushed by '
+        . 'App\\Events\\OrderStatusChanged from OrderObserver) and the admin alerts for the back office. Channel '
+        . 'authorization is defined in routes/channels.php and allows a user only on their own channel.',
+      'endpoints' => [
+        [
+          'method' => 'POST',
+          'path' => '/broadcasting/auth',
+          'summary' => 'Authorize a private channel (Sanctum token)',
+          'description' => 'Handshake pusher-js/Echo performs before subscribing to a private channel. The client '
+            . 'posts the socket id and the channel name with its bearer token; Laravel runs the callback from '
+            . 'routes/channels.php (own channel only) and returns the signature Reverb needs. A customer subscribes '
+            . 'once to `private-App.Models.User.{id}` and listens for `.order-status-changed`, whose payload carries '
+            . 'orderId, number, status, previousStatus and updatedAt — no refetch required.',
+          'auth' => 'Sanctum',
+          'parameters' => [
+            [
+              'name' => 'socket_id',
+              'in' => 'body',
+              'type' => 'string',
+              'required' => true,
+              'description' => 'Connection id issued by Reverb (`1234.5678`).',
+            ],
+            [
+              'name' => 'channel_name',
+              'in' => 'body',
+              'type' => 'string',
+              'required' => true,
+              'description' => 'Channel to authorize, including the `private-` prefix, e.g. '
+                . '`private-App.Models.User.13`.',
+            ],
+          ],
+          'responses' => [
+            [
+              'status' => 200,
+              'description' => 'Subscription signed. Echo forwards this object to Reverb.',
+              'example' => [
+                'auth' => '3jm7ig9dqm9u2ke6dnyv:8f2c1d9a4b6e0c3f5a7d9e1b2c4f6a8b1d3e5f7a9c0b2d4e6f8a0c1e3b5d7f9a',
+              ],
+            ],
+            [
+              'status' => 401,
+              'description' => 'No token was sent.',
+              'example' => [
+                'message' => 'Authentication required. Please login first',
+                'status' => 401,
+              ],
+            ],
+            [
+              'status' => 403,
+              'description' => 'Authenticated, but subscribing to another user\'s channel.',
+              'example' => ['message' => 'This action is unauthorized.'],
+            ],
+          ],
+        ],
+      ],
+    ],
   ],
 
   /*
@@ -1436,6 +1502,5 @@ return [
     ['method' => 'PUT', 'path' => '/products/{product}', 'summary' => 'Update a product', 'note' => 'Admin only. Stub.'],
     ['method' => 'DELETE', 'path' => '/products/{product}', 'summary' => 'Delete a product', 'note' => 'Admin only. Stub.'],
     ['method' => 'POST', 'path' => '/orders/{order}/cancel', 'summary' => 'Cancel an order (owner, pending/processing only)', 'note' => 'Not registered.'],
-    ['method' => 'GET', 'path' => '/me/orders', 'summary' => 'List the authenticated customer\'s own orders', 'note' => 'Not registered.'],
   ],
 ];

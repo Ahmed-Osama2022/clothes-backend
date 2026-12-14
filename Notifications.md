@@ -85,6 +85,8 @@ tab is closed — websockets still need an open tab.
 | Payload | `App\Support\AdminAlert` | channel-agnostic content of one alert |
 | Delivery | `App\Notifications\AdminAlertNotification` | writes the `notifications` row |
 | Push (WS) | `App\Events\AdminAlertBroadcast` | translated payload for the toast |
+| Push (WS) | `App\Events\OrderStatusChanged` | "your order moved" push to the customer |
+| Trigger | `App\Observers\OrderObserver` | raises it on any `status` change |
 | Push (WS) | `Filament\Notifications\Events\DatabaseNotificationsSent` | "bell, refresh" signal |
 | Channel ACL | `routes/channels.php` | only the owner may join their channel |
 | Panel | `AdminPanelProvider` | bell (no polling), render hooks, language route |
@@ -152,6 +154,59 @@ observer), staff accounts created inside the panel never notify admins.
 4. Clicking the toast focuses the panel and navigates to the alert's `url`.
 5. Nothing is replayed on page load: only events that arrive while the socket is
    open produce a toast. History lives in the bell.
+
+### 2.4 A customer follows their order
+
+The customer side is the mirror image: one private channel per account, and the
+only back-office change a shopper cares about — the status.
+
+1. The storefront signs in (Sanctum bearer token) and subscribes once to
+   `private-App.Models.User.{id}`. Authorization goes to
+   `POST /api/v1/broadcasting/auth` with the same `Authorization: Bearer …`
+   header; the callback in `routes/channels.php` allows the owner only.
+2. `src/stores/orders.js` calls `GET /api/v1/orders` once per visit. The
+   controller scopes the query to the caller, so a customer receives only their
+   own history (an admin calling the same URL gets every order).
+3. An admin changes the status anywhere — row action, bulk action, edit page or
+   `PUT /api/v1/orders/{order}` — and `OrderObserver::updated` fires.
+4. `OrderStatusChanged` (queued) is pushed by Reverb as `.order-status-changed`
+   with `{ orderId, number, status, previousStatus, updatedAt }`.
+5. The client patches the cached row in place and toasts
+   "Order ORD-… is now Shipped". No refetch, no polling, no reload — and if the
+   customer is offline the push is simply missed: the next `GET /orders` shows
+   the same status, because the row is the source of truth.
+
+### 2.5 The customer turns the push into an OS notification
+
+A toast only helps while the customer is looking at the shop, so the storefront
+asks for the browser's notification permission and re-raises status pushes as
+real OS notifications.
+
+1. After every sign-in/registration (and after a reload with a stored session)
+   `src/components/NotificationPrompt.vue` shows a slim bar — but only while the
+   permission is still `default`, i.e. never asked, and only once per session.
+   "Not now" writes a `sessionStorage` flag that logout clears, so the next login
+   asks again without nagging in between. `denied` hides the bar for good (the
+   browser owns that decision).
+2. The permission itself is requested from the "Enable" click
+   (`src/lib/notifications.js` → `Notification.requestPermission()`), because
+   browsers ignore prompts that are not tied to a user gesture.
+3. `orders.applyStatusChange()` (the websocket handler from §2.4) now patches the
+   open order receipt as well, then calls
+   `notifications.notifyOrderStatus({ orderId, number, status })`. The store
+   shows a `new Notification()` with `tag: order-{id}` (repeat changes on one
+   order replace each other) and `onclick` → focus the shop tab and open
+   `/orders/{id}`. The in-app toast is only emitted when the tab is visible.
+4. No service worker and no push subscription are involved: the tab must be
+   **open** (a background tab is enough). Closed-tab delivery is the web push
+   work in §8, which would also replace this client-side path.
+5. Mobile Chrome refuses `new Notification()` without a service worker; the call
+   is guarded and falls back to the toast, so nothing breaks.
+
+Related backend detail used by the same screens: an order line carries the photo
+snapshotted at checkout (`order_items.image_url` → `OrderItemResource.image`), so
+a receipt — and therefore the notification's target page — still shows the
+picture after the product is deleted.
 
 ---
 
@@ -1260,6 +1315,141 @@ class AdminNotificationsTest extends TestCase
 (The helper bodies are abbreviated here; the file itself contains the full
 assertions. Run it with `php artisan test --filter=AdminNotificationsTest`.)
 
+### 4.17 `app/Events/OrderStatusChanged.php`
+
+Queued broadcast to the order's owner. Small payload, no translated label (the
+client translates the status code with vue-i18n).
+
+```php
+<?php
+
+namespace App\Events;
+
+use App\Models\Order;
+use App\Models\User;
+use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Broadcasting\PrivateChannel;
+use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Foundation\Events\Dispatchable;
+use Illuminate\Queue\SerializesModels;
+
+/**
+ * A customer's order moved to a new status (the only back-office change a
+ * shopper actually cares about).
+ *
+ * Pushed over the customer's own private channel, the same one they use for
+ * account alerts, so the storefront needs a single websocket subscription. The
+ * payload is deliberately small: the status *code* plus enough context to show
+ * "Order ORD-2026-000012 is now shipped" and to update the cached list without
+ * refetching. The label is translated in the client (vue-i18n), because the
+ * customer's browser knows their current language while this job only knows
+ * `users.locale`.
+ *
+ * Implemented as `ShouldBroadcast` (queued): if Reverb is down the *broadcast*
+ * job retries on its own and the status update itself is never re-applied.
+ */
+class OrderStatusChanged implements ShouldBroadcast
+{
+  use Dispatchable;
+  use InteractsWithSockets;
+  use SerializesModels;
+
+  public function __construct(
+    public readonly Order $order,
+    public readonly string $previousStatus,
+  ) {}
+
+  /**
+   * The customer's private channel. Orders without a customer (deleted
+   * account) never reach this event — the observer skips them — but returning
+   * a channel for a null owner would still be a bug, so the type is non-null.
+   *
+   * @return array<int, PrivateChannel>
+   */
+  public function broadcastOn(): array
+  {
+    /** @var User $customer */
+    $customer = $this->order->user;
+
+    return [new PrivateChannel($customer->notificationChannelName())];
+  }
+
+  /**
+   * Event name the storefront listens for (dot in Echo = custom name).
+   */
+  public function broadcastAs(): string
+  {
+    return 'order-status-changed';
+  }
+
+  /**
+   * @return array<string, mixed>
+   */
+  public function broadcastWith(): array
+  {
+    return [
+      'orderId' => $this->order->getKey(),
+      'number' => $this->order->number,
+      'status' => $this->order->status,
+      'previousStatus' => $this->previousStatus,
+      // ISO-8601 so the client can show "updated 2 min ago" without guessing
+      // the server timezone.
+      'updatedAt' => $this->order->updated_at?->toIso8601String(),
+    ];
+  }
+}
+```
+
+### 4.18 `app/Observers/OrderObserver.php`
+
+The single trigger for customer pushes. Registered with
+`#[ObservedBy([OrderObserver::class])]` on the `Order` model, so it runs for the
+panel actions, the bulk action, the edit page and the admin API alike.
+
+```php
+<?php
+
+namespace App\Observers;
+
+use App\Events\OrderStatusChanged;
+use App\Models\Order;
+
+/**
+ * Announces status changes to the customer who owns the order.
+ *
+ * Every write path goes through a model save — the admin row actions, the bulk
+ * action (after being switched from a mass UPDATE), the Filament edit page and
+ * the API's admin `PUT /orders/{order}` — so an observer is the one place that
+ * cannot be forgotten. Checkout only *creates* orders, so a new order never
+ * fires this.
+ */
+class OrderObserver
+{
+  /**
+   * Runs after the row is persisted: `wasChanged()` tells us whether the status
+   * column took part in this save, and `getOriginal()` still holds the value
+   * from before it (Laravel syncs the original after the `updated` event).
+   */
+  public function updated(Order $order): void
+  {
+    if (! $order->wasChanged('status')) {
+      return;
+    }
+
+    // Orders keep their history when a customer account is deleted (`user_id`
+    // becomes null); there is nobody to push to in that case.
+    if ($order->user_id === null) {
+      return;
+    }
+
+    OrderStatusChanged::dispatch(
+      $order->loadMissing('user'),
+      (string) $order->getOriginal('status'),
+    );
+  }
+}
+```
+
 ---
 
 ## 5. Changes to existing files
@@ -1293,6 +1483,33 @@ Announces the order **after** the transaction, never inside it:
 
     return (new OrderResource($order))->response()->setStatusCode(201);
 ```
+
+`index()` became role-aware instead of gaining a second endpoint — the
+storefront reuses `GET /api/v1/orders`:
+
+```php
+  public function index(Request $request)
+  {
+    Gate::authorize('viewAny', Order::class);
+
+    /** @var \App\Models\User $user */
+    $user = $request->user();
+
+    $orders = Order::query()
+      ->with(self::RELATIONS)
+      ->withCount('items')
+      // A customer must never see another customer's order; admins skip the
+      // filter and receive every row.
+      ->when(! $user->isAdmin(), fn ($query) => $query->where('user_id', $user->getKey()))
+      ->latest('id')
+      ->get();
+
+    return OrderResource::collection($orders);
+  }
+```
+
+`OrderPolicy::viewAny()` now returns `true` for any authenticated caller: it only
+keeps guests out, while the scoping above decides *which* rows come back.
 
 ### 5.3 `app/Providers/Filament/AdminPanelProvider.php`
 
@@ -1373,6 +1590,20 @@ Three additions: `locale` in `$fillable`, the `admins()` scope and
 
 `panelLocale()` reuses `SetLocale::SUPPORTED` instead of hard-coding `['en','ar']`,
 so a third language only needs adding in one place.
+
+`notificationChannelName()` is the one place that knows the private channel
+naming, shared by the beam (admins), the status push (customers) and the panel:
+
+```php
+  public function notificationChannelName(): string
+  {
+    if (method_exists($this, 'receivesBroadcastNotificationsOn')) {
+      return $this->receivesBroadcastNotificationsOn();
+    }
+
+    return str_replace('\\', '.', static::class) . '.' . $this->getKey();
+  }
+```
 
 ### 5.6 `app/Http/Middleware/SetPanelLocale.php`
 
@@ -1456,6 +1687,75 @@ Event discovery is opt-in in Laravel 11:
 `deleted_customer` covers orders whose customer account was removed (orders keep
 `user_id = null` since the history-safe migration).
 
+### 5.10 `routes/api.php`
+
+A Sanctum-token twin of the panel's `/broadcasting/auth`, mounted under the
+versioned prefix so the SPA keeps one base URL (and `config/cors.php` already
+covers `api/*`):
+
+```php
+  // Private-channel authorization for the storefront.
+  //
+  // The panel already exposes the session-based `/broadcasting/auth` (registered
+  // by withBroadcasting), but a Sanctum-token client has no session cookie, so
+  // it needs the same handshake through the API guard. Echo calls this with
+  // "Authorization: Bearer <token>" and the channel callback in routes/channels
+  // decides who may subscribe. Lives under /api/v1 so the SPA can reuse its one
+  // base URL, and under `api/*` so CORS already covers it.
+  Route::post('broadcasting/auth', [BroadcastController::class, 'authenticate'])
+    ->middleware('auth:sanctum')
+    ->name('api.v1.broadcasting.auth');
+```
+
+### 5.11 `app/Models/Order.php`
+
+```php
+/**
+ * Status changes are announced to the customer from the observer (see
+ * OrderObserver), so every write path — panel actions, bulk action, API —
+ * shares one trigger.
+ */
+#[ObservedBy([OrderObserver::class])]
+class Order extends Model
+```
+
+### 5.12 `app/Filament/Resources/Orders/Actions/OrderStatusActions.php`
+
+The bulk action used to issue one mass `UPDATE`, which bypasses model events.
+It now saves per model so every affected customer gets their own broadcast:
+
+```php
+      ->action(function (Collection $records, array $data): void {
+        // Per-model saves instead of one mass UPDATE: the `updated` model event
+        // is what notifies each customer (OrderObserver), and a query builder
+        // update would bypass it silently.
+        Order::query()
+          ->whereKey($records->modelKeys())
+          ->get()
+          ->each(fn (Order $order) => $order->update(['status' => $data['status']]));
+      })
+```
+
+### 5.13 `tests/Feature/OrderStatusBroadcastTest.php`
+
+Thirteen tests (`OrderStatusBroadcastTest`) pin the customer contract:
+
+- a status change dispatches `OrderStatusChanged` with the previous status;
+- the event targets `private-App.Models.User.{id}`, is named
+  `order-status-changed`, carries the documented payload and is `ShouldBroadcast`
+  (queued, not `...Now`);
+- saving a non-status column, re-saving the same status, or an order whose
+  `user_id` is `null` broadcasts nothing;
+- the panel row action, the bulk action (one event **per order**) and
+  `PUT /api/v1/orders/{order}` all go through the observer;
+- `POST /api/v1/broadcasting/auth` returns 200 for the owner's channel, 403 for
+  someone else's and 401 without a token;
+- a customer still cannot change their own status (403).
+
+The orders list tests in `OrderEndpointTest` were updated for the new scope:
+customer = own rows only (200, empty array when none), admin = every row,
+guest = 401.
+
 ---
 
 ## 6. Operations
@@ -1482,6 +1782,11 @@ runs everything inline and `BROADCAST_CONNECTION=null` discards the pushes.
 In production both belong in supervisor (or `php artisan reverb:start` behind
 your process manager); for a quick local run, two terminals are enough.
 
+The storefront adds a third process when you work on it: `npm run dev` in
+`clothes-frontend/` (Vite). It connects straight to `ws://api.clothes.test:8080`,
+so Reverb must be running for a status change to appear without a reload — the
+`GET /orders` request already covers the "page opens" case.
+
 ### 6.2 Latency
 
 | Hop | Time |
@@ -1501,11 +1806,15 @@ periodic frame — an empty websocket ping, not an application request.
 | `REVERB_APP_ID` / `REVERB_APP_KEY` / `REVERB_APP_SECRET` | app credentials shared with the client |
 | `REVERB_HOST` / `REVERB_PORT` / `REVERB_SCHEME` | the address the **browser** dials (`api.clothes.test:8080`, `http`) |
 | `config/filament.php` → `broadcasting.echo` | Filament's `window.Echo` bootstrap (broadcaster, key, wsHost/Port, auth endpoint) |
-| `routes/channels.php` | private-channel authorization (`POST /broadcasting/auth`) |
+| `routes/channels.php` | private-channel authorization (`POST /broadcasting/auth` + the API twin) |
+| `VITE_REVERB_APP_KEY/HOST/PORT/SCHEME` (frontend) | the storefront's `laravel-echo` client (`src/lib/echo.js`); must match the keys above |
 
 The browser connects to `ws://api.clothes.test:8080`; if the panel is served over
 HTTPS, switch `REVERB_SCHEME=https` and put Reverb behind TLS, otherwise the
-browser blocks the socket as mixed content.
+browser blocks the socket as mixed content. The storefront is a separate origin:
+it authorizes against `POST /api/v1/broadcasting/auth` with its bearer token
+(`VITE_REVERB_APP_KEY` empty disables the socket — the orders page still works,
+it just stops updating live).
 
 ### 6.4 Browser permission
 
@@ -1540,6 +1849,72 @@ php artisan reverb:start --debug
 
 The automated version of steps 1–2 lives in
 `AdminNotificationsTest::test_the_panel_receives_notifications_over_websockets_without_polling`.
+
+### 6.7 The storefront client (Vue 3)
+
+The customer app uses the official pair — `laravel-echo` + `pusher-js` — and the
+same single subscription for everything order-related. `src/lib/echo.js`:
+
+```js
+  echo = new Echo({
+    broadcaster: 'reverb',
+    Pusher,
+    key: import.meta.env.VITE_REVERB_APP_KEY,
+    wsHost: import.meta.env.VITE_REVERB_HOST || window.location.hostname,
+    wsPort: port,
+    wssPort: port,
+    forceTLS: scheme === 'https',
+    // Websockets only: no HTTP long-polling fallback (that would be a timer).
+    enabledTransports: ['ws', 'wss'],
+    // Full URL, not a path: the SPA runs on a different origin than the API.
+    authEndpoint: `${apiBase}/broadcasting/auth`,
+    auth: {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+    },
+  });
+```
+
+`src/stores/orders.js` subscribes and patches the cached order in place:
+
+```js
+      const channelName = `App.Models.User.${user.id}`;
+      this.channelName = channelName;
+      this.live = true;
+
+      // Dot prefix = custom event name (Echo namespaces framework events).
+      echo.private(channelName).listen('.order-status-changed', (payload) => this.applyStatusChange(payload));
+```
+
+`applyStatusChange()` rewrites `status` / `updatedAt` on the matching row and
+toasts `orders.statusChanged` ("Order {number} is now {status}") — the label is
+translated client-side, so the customer's current language wins. The socket is
+dropped on logout (`disconnectEcho()`), so a token is never reused across users.
+
+### 6.8 Trying it end-to-end
+
+```bash
+# 1. Backend daemons (two terminals, or supervisor)
+php artisan reverb:start --debug   # --debug prints connect/subscribe/publish frames
+php artisan queue:work             # restart it after changing BROADCAST_CONNECTION
+
+# 2. Storefront
+cd ../clothes-frontend && npm run dev
+
+# 3. Browser: sign in, open /orders (keep the tab open), then in the panel
+#    open /admin/orders and use the row action to move one of that customer's
+#    orders to "shipped".
+```
+
+Expected: the Reverb console logs a `pusher:subscribe` for
+`private-App.Models.User.{id}` and then the publish; the orders page flips the
+badge **and** the bar updates without a reload, plus a toast. In DevTools →
+Network → WS → Frames you can read the same `order-status-changed` payload.
+
+Nothing to check on the DB side: pushing never writes. The status change is the
+only write, and it already happened in the panel.
 
 ---
 
@@ -1577,9 +1952,12 @@ The seam exists; the work is:
 5. **Keys** — VAPID keys in `.env` (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
    `VAPID_SUBJECT`); this requires touching `.env.example` (ask first).
 
-Push is the only channel that works when the panel tab is closed; the websocket
-toast needs an open tab (a background tab still receives it as long as the
-browser keeps the socket alive).
+Push is the only channel that works when the tab is closed; the websocket toast
+needs an open tab (a background tab still receives it as long as the browser keeps
+the socket alive). Until then, the storefront's `Notification` API integration
+(`src/lib/notifications.js`, §2.5) is the closest thing to a desktop alert: it
+works with the storefront tab open, including minimised. A service worker would
+also fix the Android Chrome limitation described in §2.5 step 5.
 
 ---
 
@@ -1609,6 +1987,9 @@ app/
   Events/
     CustomerRegistered.php                    ← sign-up event
     OrderPlaced.php                           ← checkout event
+    OrderStatusChanged.php                    ← customer status push
+  Observers/
+    OrderObserver.php                         ← the one status-change trigger
   Listeners/
     NotifyAdminsOfNewCustomer.php             ← event → alerts
     NotifyAdminsOfNewOrder.php                ← event → alerts
@@ -1631,13 +2012,22 @@ resources/views/filament/
   notifications/browser-alerts-script.blade.php   ← websocket + native toasts
   topbar/browser-alerts-button.blade.php          ← permission trigger
 tests/Feature/
-  AdminNotificationsTest.php                  ← 10 tests
+  AdminNotificationsTest.php                  ← 10 tests (panel side)
+  OrderStatusBroadcastTest.php                ← 13 tests (customer side)
 ```
 
-Modified: `AuthController`, `OrderController`, `AdminPanelProvider`,
-`AppServiceProvider`, `User`, `SetPanelLocale`, `SwitchPanelLocaleController`,
-`bootstrap/app.php`, `lang/{en,ar}/admin.php`, `phpunit.xml`, `composer.json`
+Storefront (`clothes-frontend/`): `src/lib/echo.js` (Reverb client),
+`src/stores/orders.js` (list + subscription), `src/components/OrderStatusBar.vue`,
+`src/views/OrdersView.vue` (route `/orders`), `src/utils/orderStatus.js`,
+`src/api/orders.js` (`fetchOrders`), `VITE_REVERB_*` in `.env`/`.env.example`.
+
+Modified: `AuthController`, `OrderController` (`index()` scope),
+`OrderStatusActions` (per-model bulk), `AdminPanelProvider`, `AppServiceProvider`,
+`User` (+`notificationChannelName()`), `Order` (+`#[ObservedBy]`),
+`OrderPolicy` (`viewAny`), `SetPanelLocale`, `SwitchPanelLocaleController`,
+`bootstrap/app.php`, `routes/api.php` (broadcasting auth),
+`lang/{en,ar}/admin.php`, `docs/api/v1.php`, `phpunit.xml`, `composer.json`
 (`laravel/reverb`), `.env` (Reverb keys).
 
-Current status: **121 tests passing (634 assertions)**; both migrations applied;
+Current status: **135 tests passing (672 assertions)**; both migrations applied;
 `queue:work` + `reverb:start` are required for live delivery.
