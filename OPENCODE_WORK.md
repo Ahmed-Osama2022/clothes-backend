@@ -760,3 +760,91 @@ delivery charge, discount and line totals; the order lines are read-only.
 - Full suite: **77 passed / 370 assertions** (in-memory SQLite). Migrations have
   **not** been run against the dev database — run `php artisan migrate` when you
   are ready.
+
+---
+
+## Session 13 — Storefront banners (API-driven, bilingual, scheduled)
+
+### 1. One table, one public endpoint, many slots
+- Migration `2026_12_14_100000_create_banners_table`: `placement`
+  (`announcement` | `promo`, plain string so new slots need no migration),
+  bilingual `eyebrow` / `title` (required in both languages) / `subtitle` /
+  `cta_label`, shared `cta_url` + `image_url`, `starts_at` / `ends_at`,
+  `is_active`, `sort_order`, and an index on
+  `(placement, is_active, sort_order)`.
+- `App\Models\Banner`: `PLACEMENTS`, `scopeActive()` (inclusive schedule window,
+  both edges optional) + `scopePlacement()`, `localized()` with the project-wide
+  `_en` fallback, `displayTitle()`, and an `imageUrl` accessor that accepts both
+  seeded absolute URLs and public-disk upload paths.
+- `GET /api/v1/banners` (public, `api.v1.banners.index`): live rows only,
+  ordered by `sort_order` then `id`, optional `?placement=` filtered with
+  `Rule::in(Banner::PLACEMENTS)` (unknown → 422), copy resolved for `?lang=`.
+- `BannerResource` emits `{ id, placement, eyebrow, title, subtitle, ctaLabel,
+  ctaUrl, image, startsAt, endsAt }` (ISO 8601 timestamps).
+
+### 2. Admin panel + data
+- Filament `BannerResource` (group Content, megaphone icon, sort 2):
+  `BannerForm` (placement select, schedule pickers with `after:starts_at`,
+  active toggle, EN/AR sections, upload-or-URL image, CTA link),
+  `BannersTable` (placement badge, localized title searchable in both
+  languages, schedule/active filters, reorderable), list/create/edit pages.
+- `BannerPolicy` admin-only; `BannerFactory` (`announcement()`, `inactive()`,
+  `expired()`, `upcoming()`); idempotent `BannerSeeder` (seeds the announcement
+  strip + promo panel only when a placement has no rows yet) wired into
+  `DatabaseSeeder`; EN/AR admin labels, helpers and placement names added.
+
+### 3. Docs + tests
+- `docs/api/v1.php`: new "Marketing" group documenting `GET /banners`
+  (params `lang` + `placement`, announcement + promo examples, 422); verified
+  the rendered page at `GET /docs/api` contains the group.
+- `BannerEndpointTest` (11 tests): shape + order, EN/AR copy, `_en` fallback on
+  optional fields, placement filter, unknown placement 422, inactive/expired/
+  upcoming hidden, live-within-window + no-dates returned, empty list is 200.
+- `AdminPanelTest` opens `/admin/banners` list/create/edit;
+  `AdminGlobalSearchTest` finds banners by either translation.
+- Full suite: **88 passed / 422 assertions**. Dev DB migrated and
+  `BannerSeeder` run (user-approved); `GET /api/v1/banners` returns the two
+  banners in EN and AR.
+
+### 4. Vue storefront wired to the API (clothes-frontend)
+- New `src/api/banners.js` (`GET /banners?lang=`) and `src/stores/banners.js`
+  (locale-aware, no sessionStorage mirror — a paused campaign must not linger;
+  `byPlacement(slot)` returns the slot's first live row; failure hides banner).
+- New `src/components/BannerLink.vue`: internal `ctaUrl` → `RouterLink`,
+  external/mail/tel → `<a target="_blank" rel="noopener noreferrer">`.
+- `AnnouncementBanner.vue` and `PromoBanner.vue` now render API data and hide
+  themselves when their slot is empty; the promo countdown uses `endsAt` and
+  only shows while the date is in the future; image/eyebrow/subtitle optional.
+- `HomeView.vue` loads the store on mount and refetches on locale change;
+  removed the static `promo` block from `src/data/site.js` and the unused
+  `announcement.*` i18n keys (countdown labels stay under `promo.*`).
+- `npm run build` green; headless screenshot of `http://localhost:3200/`
+  confirms both banners (strip + promo panel with countdown) render from the API.
+
+### 5. Hero slider added to the same banners endpoint
+- `Banner::PLACEMENTS` now includes `hero` (the home carousel). Each row with
+  placement `hero` is one slide; `sort_order` is the slide order.
+- Migration `2026_12_14_110000_add_hero_fields_to_banners_table` adds nullable
+  bilingual hero-only columns: `accent_en/ar` (second colored headline line),
+  `tag_en/ar`, `price_label_en/ar`, `discount_label_en/ar`, `pill_en/ar` (image
+  card labels) and `secondary_cta_label_en/ar` + `secondary_cta_url` (second
+  button). Other placements leave them null.
+- `BannerResource` adds `accent`, `tag`, `priceLabel`, `discountLabel`, `pill`,
+  `secondaryCtaLabel`, `secondaryCtaUrl`; `GET /banners?placement=hero` returns
+  every live slide in order, `?lang=` localized like every other field.
+- Filament `BannerForm`: placement select is `live()`; a "Hero slider fields"
+  section appears only for the hero placement (with EN/AR inputs + helpers).
+  `BannersTable` placement filter/badge knows `hero`. Seeder seeds the three
+  original hero slides only when the hero slot is empty; `BannerFactory::hero()`.
+- Docs (`docs/api/v1.php`): Marketing group updated — placement enum, hero
+  example row, new response fields on all examples.
+- Tests: `BannerEndpointTest` covers hero slides (order, fields, AR copy), null
+  hero fields on non-hero slots, unknown placement (now `bogus`); `AdminPanelTest`
+  creates a hero slide through Livewire and asserts the live section is visible.
+  Full suite: **91 passed / 460 assertions**.
+- Vue: `banners` store maps the hero fields and gains `allByPlacement('hero')`;
+  `HeroSection.vue` now renders the API slides (7s rotation kept, controls hidden
+  for a single slide, image + overlay cards transition together), CTAs use
+  `BannerLink`; `heroSlides` removed from `src/data/site.js` and unused
+  `hero.shopNow` / `hero.exploreCollection` i18n keys removed. Dev DB migrated
+  and re-seeded (user-approved); hero renders from the API in the browser.

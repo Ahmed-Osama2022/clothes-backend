@@ -13,7 +13,7 @@
 return [
   'title' => 'Clothes Shop API',
   'version' => 'v1',
-  'updated_at' => '2026-11-19',
+  'updated_at' => '2026-12-14',
   'base_url' => '/api/v1',
   'description' => 'Read-only JSON catalog API for the bilingual (EN/AR) clothes storefront. '
     . 'Every response is JSON with a top-level "data" key: an object for a single '
@@ -1022,6 +1022,122 @@ return [
               'example' => [
                 'message' => 'About page not found, try again later or contact support.',
                 'status' => 404,
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      'name' => 'Marketing',
+      'slug' => 'marketing',
+      'description' => 'Home-page marketing banners managed in the admin panel. One public endpoint serves every '
+        . 'placement: "announcement" (slim top strip), "promo" (promo panel with a countdown) and "hero" '
+        . '(the home carousel — several rows, one per slide). Only live rows are returned: inactive banners and '
+        . 'campaigns outside their starts_at/ends_at window are filtered server-side.',
+      'endpoints' => [
+        [
+          'method' => 'GET',
+          'path' => '/banners',
+          'summary' => 'List live storefront banners',
+          'description' => 'Returns every active banner currently inside its schedule window, ordered by sort_order, '
+            . 'then id. `placement` tells the client which component renders the row: "announcement" (slim strip), '
+            . '"promo" (promo panel with a countdown to endsAt) or "hero" (carousel slide). The hero extras '
+            . '(accent, tag, priceLabel, discountLabel, pill, secondaryCta*) are filled for hero rows only and are '
+            . 'null everywhere else. Copy is already translated for the requested language; a missing translation '
+            . 'falls back to English. Image URLs are absolute.',
+          'auth' => 'Public',
+          'parameters' => [
+            [
+              'name' => 'lang',
+              'in' => 'query',
+              'type' => 'string (en | ar)',
+              'required' => false,
+              'description' => 'Language for eyebrow, title, subtitle and ctaLabel; falls back to English.',
+            ],
+            [
+              'name' => 'placement',
+              'in' => 'query',
+              'type' => 'string (announcement | promo | hero)',
+              'required' => false,
+              'description' => 'Narrow the list to one slot. `hero` returns every slide in sort order. '
+                . 'Unknown values answer 422.',
+            ],
+          ],
+          'responses' => [
+            [
+              'status' => 200,
+              'description' => 'Live banners in display order; an empty list is a valid response.',
+              'example' => [
+                'data' => [
+                  [
+                    'id' => 1,
+                    'placement' => 'announcement',
+                    'eyebrow' => null,
+                    'title' => 'Free shipping on orders over 50 L.E',
+                    'accent' => null,
+                    'subtitle' => null,
+                    'tag' => null,
+                    'priceLabel' => null,
+                    'discountLabel' => null,
+                    'pill' => null,
+                    'ctaLabel' => 'Shop now',
+                    'ctaUrl' => '/shop',
+                    'secondaryCtaLabel' => null,
+                    'secondaryCtaUrl' => null,
+                    'image' => null,
+                    'startsAt' => null,
+                    'endsAt' => null,
+                  ],
+                  [
+                    'id' => 2,
+                    'placement' => 'promo',
+                    'eyebrow' => 'Limited offer',
+                    'title' => 'Season sale up to 40% off',
+                    'accent' => null,
+                    'subtitle' => 'Refresh your wardrobe with our newest arrivals — the offer ends soon.',
+                    'tag' => null,
+                    'priceLabel' => null,
+                    'discountLabel' => null,
+                    'pill' => null,
+                    'ctaLabel' => 'Shop the sale',
+                    'ctaUrl' => '/shop',
+                    'secondaryCtaLabel' => null,
+                    'secondaryCtaUrl' => null,
+                    'image' => 'https://images.unsplash.com/photo-1445205170230-053b83016050?auto=format&fit=crop&w=1200&q=80',
+                    'startsAt' => null,
+                    'endsAt' => '2026-12-21T20:00:00+02:00',
+                  ],
+                  [
+                    'id' => 3,
+                    'placement' => 'hero',
+                    'eyebrow' => 'New Season 2026',
+                    'title' => 'Fresh Styles,',
+                    'accent' => 'Bold Looks',
+                    'subtitle' => 'Discover the latest drops curated for your everyday — effortless pieces made to move with you.',
+                    'tag' => 'Signature Collection',
+                    'priceLabel' => 'From 49.90 L.E',
+                    'discountLabel' => '20%',
+                    'pill' => 'Just in',
+                    'ctaLabel' => 'Shop Now',
+                    'ctaUrl' => '/category/signature-collection',
+                    'secondaryCtaLabel' => 'Explore Collection',
+                    'secondaryCtaUrl' => '/shop',
+                    'image' => 'https://images.unsplash.com/photo-1445205170230-053b83016050?auto=format&fit=crop&w=900&q=80',
+                    'startsAt' => null,
+                    'endsAt' => null,
+                  ],
+                ],
+              ],
+            ],
+            [
+              'status' => 422,
+              'description' => 'The placement query value is not a known slot.',
+              'example' => [
+                'message' => 'The selected placement is invalid.',
+                'errors' => [
+                  'placement' => ['The selected placement is invalid.'],
+                ],
               ],
             ],
           ],

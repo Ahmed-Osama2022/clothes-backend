@@ -39,6 +39,8 @@ return [
     'pages' => 'Pages',
     'section' => 'Section',
     'sections' => 'Sections',
+    'banner' => 'Banner',
+    'banners' => 'Banners',
   ],
 
   'sections' => [
@@ -55,6 +57,8 @@ return [
     'account' => 'Account',
     'roles' => 'Roles',
     'content' => 'Content block',
+    'media' => 'Media & link',
+    'hero_slide' => 'Hero slider fields',
   ],
 
   'fields' => [
@@ -113,6 +117,30 @@ return [
     'variants_count' => 'Variants',
     'orders_count' => 'Orders',
     'sections_count' => 'Sections',
+    'title' => 'Title',
+    'placement' => 'Placement',
+    'eyebrow_en' => 'Eyebrow (English)',
+    'eyebrow_ar' => 'Eyebrow (Arabic)',
+    'subtitle_en' => 'Subtitle (English)',
+    'subtitle_ar' => 'Subtitle (Arabic)',
+    'cta_label_en' => 'Button label (English)',
+    'cta_label_ar' => 'Button label (Arabic)',
+    'cta_url' => 'Button link',
+    'starts_at' => 'Starts at',
+    'ends_at' => 'Ends at',
+    'accent_en' => 'Accent (English)',
+    'accent_ar' => 'Accent (Arabic)',
+    'tag_en' => 'Card tag (English)',
+    'tag_ar' => 'Card tag (Arabic)',
+    'price_label_en' => 'Price label (English)',
+    'price_label_ar' => 'Price label (Arabic)',
+    'discount_label_en' => 'Discount bubble (English)',
+    'discount_label_ar' => 'Discount bubble (Arabic)',
+    'pill_en' => 'Floating pill (English)',
+    'pill_ar' => 'Floating pill (Arabic)',
+    'secondary_cta_label_en' => 'Second button label (English)',
+    'secondary_cta_label_ar' => 'Second button label (Arabic)',
+    'secondary_cta_url' => 'Second button link',
   ],
 
   'helpers' => [
@@ -121,6 +149,13 @@ return [
     'price' => 'Leave empty to use the product price.',
     'free_over' => 'Leave empty to always charge the fee. Orders at or above this subtotal ship free.',
     'section_type' => 'Text renders as copy, stats/contact/social render as key-value lists.',
+    'banner_schedule' => 'Leave both dates empty to keep the banner live until you deactivate it. Outside this window the API hides it automatically.',
+    'banner_eyebrow' => 'Small label above the title (promo campaign name). Not needed for the announcement strip.',
+    'banner_image' => 'Optional background image for the promo layout. You can upload a file or paste an image URL.',
+    'cta_url' => 'Internal path like /shop or a full https:// link. Leave empty to hide the button.',
+    'banner_title' => 'Main text. Hero: first line of the headline; strip/promo: the main line.',
+    'banner_hero' => 'Each row with placement "Hero slider" is one slide, shown in sort order. The fields below are ignored by the other placements.',
+    'banner_discount' => 'The bubble shows it with a minus sign in front (e.g. 20% renders as -20%).',
   ],
 
   'statuses' => [
@@ -136,6 +171,12 @@ return [
     'stats' => 'Stats',
     'contact' => 'Contact',
     'social' => 'Social',
+  ],
+
+  'placements' => [
+    'announcement' => 'Announcement strip',
+    'promo' => 'Promo panel',
+    'hero' => 'Hero slider',
   ],
 
   'empty' => [

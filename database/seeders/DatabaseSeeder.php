@@ -41,6 +41,7 @@ class DatabaseSeeder extends Seeder
       ProductSeeder::class,
       ImageSeeder::class,
       PageSeeder::class,
+      BannerSeeder::class,
       // Delivery rates exist before the orders that reference them.
       ShippingZoneSeeder::class,
       OrderSeeder::class,

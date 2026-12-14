@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Support\Money;
+use App\Models\Banner;
 use App\Models\Category;
 use App\Models\Order;
 use App\Models\Page;
@@ -198,6 +199,21 @@ class AdminGlobalSearchTest extends TestCase
 
     $this->assertArrayHasKey('القاهرة والجيزة', $results);
     $this->assertStringContainsString('/admin/shipping-zones/', $results['القاهرة والجيزة']);
+  }
+
+  public function test_banners_are_found_by_either_translation(): void
+  {
+    Banner::factory()->create([
+      'title_en' => 'Season sale',
+      'title_ar' => 'تخفيضات الموسم',
+    ]);
+
+    $this->assertArrayHasKey('Season sale', $this->search('Season'));
+
+    $results = $this->search('تخفيضات', 'ar');
+
+    $this->assertArrayHasKey('تخفيضات الموسم', $results);
+    $this->assertStringContainsString('/admin/banners/', $results['تخفيضات الموسم']);
   }
 
   public function test_results_carry_detail_rows_for_disambiguation(): void

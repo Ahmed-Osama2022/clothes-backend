@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AboutController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\BannerController;
 use App\Http\Controllers\Api\V1\CategoryController;
 use App\Http\Controllers\Api\V1\ShippingZoneController;
 use Illuminate\Support\Facades\Route;
@@ -36,6 +37,11 @@ Route::group(['prefix' => 'v1', 'namespace' => "App\Http\Controllers\Api\V1"], f
   // the customer signs in; checkout accepts only the chosen id.
   Route::get('shipping-zones', [ShippingZoneController::class, 'index'])
     ->name('api.v1.shipping-zones.index');
+
+  // Marketing banners (announcement strip, promo + countdown). Public: the home
+  // page renders them before anyone signs in; only live rows are returned.
+  Route::get('banners', [BannerController::class, 'index'])
+    ->name('api.v1.banners.index');
 
   // Orders
   // Every order belongs to a customer, so checkout requires a Sanctum-

@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Banners\Pages\CreateBanner;
 use App\Filament\Resources\Categories\Pages\CreateCategory;
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Filament\Resources\Products\RelationManagers\VariantsRelationManager;
+use App\Models\Banner;
 use App\Models\Category;
 use App\Models\Order;
 use App\Filament\Widgets\StatsOverview;
@@ -59,6 +61,7 @@ class AdminPanelTest extends TestCase
       '/admin/shipping-zones',
       '/admin/users',
       '/admin/pages',
+      '/admin/banners',
     ] as $url) {
       $this->get($url)->assertOk();
     }
@@ -80,6 +83,7 @@ class AdminPanelTest extends TestCase
       '/admin/shipping-zones/create',
       '/admin/users/create',
       '/admin/pages/create',
+      '/admin/banners/create',
     ] as $url) {
       $this->get($url)->assertOk();
     }
@@ -89,6 +93,7 @@ class AdminPanelTest extends TestCase
     $order = Order::factory()->create();
     $zone = ShippingZone::factory()->create();
     $page = Page::factory()->create();
+    $banner = Banner::factory()->create();
 
     // Product/Category/Page bind by slug (HasSlug); the rest by id.
     foreach ([
@@ -99,6 +104,7 @@ class AdminPanelTest extends TestCase
       "/admin/orders/{$order->id}",
       "/admin/shipping-zones/{$zone->id}/edit",
       "/admin/pages/{$page->slug}/edit",
+      "/admin/banners/{$banner->id}/edit",
     ] as $url) {
       $response = $this->get($url);
 
@@ -145,6 +151,35 @@ class AdminPanelTest extends TestCase
 
     // The API-facing accessor turns the stored path into a browsable URL.
     $this->assertStringContainsString('/storage/', $category->images->first()->image_url);
+  }
+
+  public function test_admin_can_create_a_hero_slide_with_its_extra_fields(): void
+  {
+    $this->actingAs($this->admin());
+
+    Livewire::test(CreateBanner::class)
+      ->fillForm([
+        'placement' => 'hero',
+        'sort_order' => 1,
+        'title_en' => 'Fresh Styles,',
+        'title_ar' => 'إطلالات جديدة،',
+        'accent_en' => 'Bold Looks',
+        'accent_ar' => 'جريئة',
+        'tag_en' => 'Signature Collection',
+        'pill_en' => 'Just in',
+        'cta_url' => '/category/signature-collection',
+        'secondary_cta_url' => '/shop',
+      ])
+      // The hero section is live-visible only for the hero placement.
+      ->assertFormFieldVisible('accent_en')
+      ->call('create')
+      ->assertHasNoFormErrors();
+
+    $banner = Banner::query()->where('title_en', 'Fresh Styles,')->firstOrFail();
+
+    $this->assertSame('hero', $banner->placement);
+    $this->assertSame('Bold Looks', $banner->accent_en);
+    $this->assertSame('Just in', $banner->pill_en);
   }
 
   public function test_panel_registers_the_language_switcher(): void
