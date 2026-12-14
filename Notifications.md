@@ -23,6 +23,14 @@ contains a seam for it (§8) so it can be added without touching events,
 listeners or controllers. Web push is the only way to reach an admin whose panel
 tab is closed — websockets still need an open tab.
 
+> **Hard rule — broadcast only.** This feature has no polling anywhere: no
+> `wire:poll`, no `setInterval`, no feed endpoint, no scheduler. An idle panel
+> makes **zero** requests; the server pushes only when an order is placed or an
+> account is registered. `AdminNotificationsTest` asserts the absence of
+> `wire:poll`/`setInterval` on `/admin`, `/admin/orders`, `/admin/products` and
+> `/admin/categories`, and that the bell's polling interval is `null`, so a
+> timer cannot be reintroduced silently.
+
 ---
 
 ## 1. Architecture at a glance
@@ -1231,8 +1239,10 @@ class AdminNotificationsTest extends TestCase
 
   public function test_the_panel_receives_notifications_over_websockets_without_polling(): void
   {
-    // polling interval null + no feed route + EchoFactory/channel/.admin-alert
-    // in the HTML + no setInterval
+    // getDatabaseNotificationsPollingInterval() === null + no feed route
+    // + EchoFactory / private channel / ".admin-alert" in the HTML
+    // + assertDontSee('wire:poll') and assertDontSee('setInterval') on
+    //   /admin, /admin/orders, /admin/products, /admin/categories
   }
 
   public function test_switching_the_panel_language_is_saved_on_the_admin(): void
@@ -1513,6 +1523,24 @@ browser blocks the socket as mixed content.
 - Read state affects the bell only; the toast already fired when the event
   happened and is not re-raised.
 
+### 6.6 Verifying "no polling" yourself
+
+```bash
+# 1. No timer in the codebase (expected: no output)
+grep -rn "pollingInterval\|wire:poll\|setInterval" app resources config routes
+
+# 2. No timer in the rendered panel (expected: no output)
+curl -s http://api.clothes.test/admin | grep -o "wire:poll[^\"']*"
+
+# 3. Watch the socket instead
+php artisan reverb:start --debug
+#    DevTools → Network → WS → ws://api.clothes.test:8080
+#    frames: pusher:connection_established → pusher:subscribe → admin-alert
+```
+
+The automated version of steps 1–2 lives in
+`AdminNotificationsTest::test_the_panel_receives_notifications_over_websockets_without_polling`.
+
 ---
 
 ## 7. Adding a new alert type
@@ -1611,5 +1639,5 @@ Modified: `AuthController`, `OrderController`, `AdminPanelProvider`,
 `bootstrap/app.php`, `lang/{en,ar}/admin.php`, `phpunit.xml`, `composer.json`
 (`laravel/reverb`), `.env` (Reverb keys).
 
-Current status: **121 tests passing (624 assertions)**; both migrations applied;
+Current status: **121 tests passing (634 assertions)**; both migrations applied;
 `queue:work` + `reverb:start` are required for live delivery.
