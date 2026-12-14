@@ -863,6 +863,50 @@ delivery charge, discount and line totals; the order lines are read-only.
   `EditBanner::mutateFormDataBeforeFill` (the default is visible in the picker
   before saving; nothing is persisted until Save).
 - EN/AR labels for the section, buttons and the new `banner_ends_at` helper.
-- Tests: quick-fill + save writes `now + 1 week`, edit form prefill (and no DB
+- Tests: quick-fill + save writes `now + 1 week`, edit form prefilled (and no DB
   write on open), create-time default, start-date basis, non-hero stays null.
   Full suite: **96 passed / 486 assertions**.
+
+## Session 14 — Admin: create the first variant from the product page
+
+### 1. Why the variants tab had no button
+- `ProductResource` has a `view` page (`/admin/products/{slug}`), and Filament
+  makes relation managers read-only there by default. The empty table showed
+  Filament's stock copy "Create a product variant to get started." with no
+  action, because `emptyStateActions()` was never configured.
+- Filament also redirected to that view page after `create`, so a brand-new
+  product always landed on the page that *cannot* create variants.
+
+### 2. Changes
+- `VariantsRelationManager` now sets its own empty-state copy
+  (`admin.helpers.variants_empty` / `variants_empty_view`) and actions:
+  `create_variant` (opens the usual create modal, hidden on read-only pages)
+  and `edit_product` (a link to the product editor, shown only on the view
+  page). Visibility is driven by `isReadOnly()`, so the same table serves both
+  pages without turning the view page into an editor.
+- `CreateProduct::getRedirectUrl()` sends the admin to the edit page instead of
+  the view page, so the variants tab + "Add variant" button are immediately
+  reachable after saving.
+- EN/AR labels: `buttons.add_variant`, `buttons.edit_product`, both helpers.
+- Tests: empty-state action order/visibility on edit and view pages, the create
+  modal mounts, and create → edit redirect.
+  Full suite: **99 passed / 510 assertions**.
+
+## Session 15 — One-click language circle in the admin topbar
+
+- Removed the user-menu `locale` item (it forced a modal + select). The switch
+  is now a single POST form rendered through `PanelsRenderHook::USER_MENU_BEFORE`,
+  so it sits immediately beside the avatar in `fi-topbar-end`.
+- `resources/views/filament/topbar/language-switcher.blade.php`: a 2rem circle
+  showing the **other** language's code — `AR` while reading English, `EN` while
+  reading Arabic. Styles are inline in the partial because the panel ships
+  Filament's compiled CSS (no custom theme build); light/dark and focus states
+  included. Tooltip/aria label: `language_switch_to`.
+- `SwitchPanelLocaleController` (POST `/admin/language/{locale}`, route
+  `filament.admin.language`, registered with `authenticatedRoutes`): validates
+  against `SetLocale::SUPPORTED` (unknown → 404), stores the choice in
+  `panel_locale` (`SetPanelLocale::SESSION_KEY`) and redirects back to the page
+  the admin was on (panel home fallback).
+- Tests: the topbar offers AR/EN in both directions, POST stores the session
+  locale, unknown locales 404, guests are redirected to the panel login.
+  Full suite: **102 passed / 519 assertions**.

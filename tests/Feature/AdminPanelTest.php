@@ -5,12 +5,16 @@ namespace Tests\Feature;
 use App\Filament\Resources\Banners\Pages\CreateBanner;
 use App\Filament\Resources\Banners\Pages\EditBanner;
 use App\Filament\Resources\Categories\Pages\CreateCategory;
+use App\Filament\Resources\Products\Pages\CreateProduct;
 use App\Filament\Resources\Products\Pages\EditProduct;
+use App\Filament\Resources\Products\Pages\ViewProduct;
+use App\Filament\Resources\Products\ProductResource;
 use App\Filament\Resources\Products\RelationManagers\VariantsRelationManager;
 use App\Models\Banner;
 use App\Models\Category;
 use App\Models\Order;
 use App\Filament\Widgets\StatsOverview;
+use App\Http\Middleware\SetPanelLocale;
 use App\Models\Page;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -127,6 +131,66 @@ class AdminPanelTest extends TestCase
     ])
       ->mountAction('create')
       ->assertSuccessful();
+  }
+
+  public function test_the_variants_empty_state_creates_the_first_variant_on_the_edit_page(): void
+  {
+    $this->actingAs($this->admin());
+
+    $product = Product::factory()->create();
+
+    Livewire::test(VariantsRelationManager::class, [
+      'ownerRecord' => $product,
+      'pageClass' => EditProduct::class,
+    ])
+      // Both actions are registered; only the create one is visible here.
+      ->assertTableEmptyStateActionsExistInOrder(['create_variant', 'edit_product'])
+      ->assertTableActionVisible('create_variant')
+      ->assertTableActionHidden('edit_product')
+      ->mountTableAction('create_variant')
+      ->assertSuccessful();
+  }
+
+  public function test_the_variants_empty_state_points_to_the_editor_on_the_view_page(): void
+  {
+    $this->actingAs($this->admin());
+
+    $product = Product::factory()->create();
+
+    Livewire::test(VariantsRelationManager::class, [
+      'ownerRecord' => $product,
+      'pageClass' => ViewProduct::class,
+    ])
+      // View pages keep relation managers read-only, so the CTA is a link to
+      // the editor instead of a create modal.
+      ->assertTableActionHidden('create_variant')
+      ->assertTableActionVisible('edit_product')
+      ->assertTableActionExists(
+        'edit_product',
+        fn ($action): bool => $action->getUrl() === ProductResource::getUrl('edit', ['record' => $product]),
+      );
+  }
+
+  public function test_creating_a_product_lands_on_the_edit_page_where_variants_are_added(): void
+  {
+    $this->actingAs($this->admin());
+
+    $category = Category::factory()->create();
+
+    $component = Livewire::test(CreateProduct::class)
+      ->fillForm([
+        'category_id' => $category->id,
+        'name' => 'Straight Leg Jeans',
+        'price' => 450,
+        'sort_order' => 0,
+      ])
+      ->call('create')
+      ->assertHasNoFormErrors();
+
+    $product = Product::query()->where('name', 'Straight Leg Jeans')->firstOrFail();
+
+    // Filament would default to the read-only view page; variants live on edit.
+    $component->assertRedirect(ProductResource::getUrl('edit', ['record' => $product]));
   }
 
   public function test_admin_can_create_a_category_with_an_uploaded_photo(): void
@@ -307,15 +371,46 @@ class AdminPanelTest extends TestCase
     $this->assertNull($banner->ends_at);
   }
 
-  public function test_panel_registers_the_language_switcher(): void
+  public function test_the_topbar_switcher_is_a_one_click_circle_with_the_other_language_code(): void
   {
     $this->actingAs($this->admin());
 
-    $items = Filament::getPanel('admin')->getUserMenuItems();
+    // English panel: the circle beside the avatar offers Arabic.
+    $this->get('/admin')
+      ->assertOk()
+      ->assertSee(route('filament.admin.language', ['locale' => 'ar']), false)
+      ->assertSee('>AR</button>', false);
 
-    // The switcher lives in the user menu, labelled in the active language.
-    $this->assertArrayHasKey('locale', $items);
-    $this->assertSame('Language', $items['locale']->getLabel());
+    // Arabic panel: the same circle offers English instead.
+    $this->withSession([SetPanelLocale::SESSION_KEY => 'ar'])
+      ->get('/admin')
+      ->assertOk()
+      ->assertSee(route('filament.admin.language', ['locale' => 'en']), false)
+      ->assertSee('>EN</button>', false);
+  }
+
+  public function test_switching_the_panel_language_is_a_post_that_stores_the_choice(): void
+  {
+    $this->actingAs($this->admin());
+
+    $this->post(route('filament.admin.language', ['locale' => 'ar']))
+      ->assertRedirect();
+
+    $this->assertSame('ar', session(SetPanelLocale::SESSION_KEY));
+  }
+
+  public function test_unknown_panel_languages_are_rejected(): void
+  {
+    $this->actingAs($this->admin());
+
+    $this->post(route('filament.admin.language', ['locale' => 'fr']))
+      ->assertNotFound();
+  }
+
+  public function test_guests_cannot_switch_the_panel_language(): void
+  {
+    $this->post(route('filament.admin.language', ['locale' => 'ar']))
+      ->assertRedirect(route('filament.admin.auth.login'));
   }
 
   public function test_customers_cannot_open_the_panel(): void

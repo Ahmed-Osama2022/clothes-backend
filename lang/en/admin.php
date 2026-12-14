@@ -11,6 +11,7 @@ return [
   'language' => 'Language',
   'language_en' => 'English',
   'language_ar' => 'العربية',
+  'language_switch_to' => 'Switch to :language',
 
   // Shown in front of every amount (forms, tables, dashboard, search results).
   'currency' => 'L.E',
@@ -67,6 +68,8 @@ return [
     'two_weeks' => '2 weeks',
     'one_month' => '1 month',
     'clear_dates' => 'Clear dates',
+    'add_variant' => 'Add variant',
+    'edit_product' => 'Edit product',
   ],
 
   'fields' => [
@@ -165,6 +168,8 @@ return [
     'banner_hero' => 'Each row with placement "Hero slider" is one slide, shown in sort order. The fields below are ignored by the other placements.',
     'banner_discount' => 'The bubble shows it with a minus sign in front (e.g. 20% renders as -20%).',
     'banner_ends_at' => 'Leave empty to use a one-week window for hero slides: the end date is filled automatically on save, counted from the start date (or from today when no start date is set). Other placements can stay open-ended.',
+    'variants_empty' => 'Variants hold the sizes and colors customers can buy. Add the first one to start selling this product.',
+    'variants_empty_view' => 'Variants hold the sizes and colors customers can buy. Open the product editor to add the first one.',
   ],
 
   'statuses' => [

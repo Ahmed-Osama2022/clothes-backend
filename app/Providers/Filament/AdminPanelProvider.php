@@ -2,9 +2,8 @@
 
 namespace App\Providers\Filament;
 
+use App\Http\Controllers\Admin\SwitchPanelLocaleController;
 use App\Http\Middleware\SetPanelLocale;
-use Filament\Actions\Action;
-use Filament\Forms\Components\Select;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -14,14 +13,15 @@ use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
 use Filament\Support\Enums\Width;
+use Filament\View\PanelsRenderHook;
 use Filament\Widgets\AccountWidget;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
-use Livewire\Component;
 
 class AdminPanelProvider extends PanelProvider
 {
@@ -57,32 +57,17 @@ class AdminPanelProvider extends PanelProvider
       // On tablets/desktops the sidebar collapses to icons, leaving room for
       // the content; on phones it stays an off-canvas drawer.
       ->sidebarCollapsibleOnDesktop()
-      // Language switcher lives in the user menu: EN/AR, persisted in the
-      // session; until the admin picks one, APP_LOCALE from .env applies.
-      ->userMenuItems([
-        'locale' => Action::make('locale')
-          ->label(fn(): string => __('admin.language'))
-          ->icon('heroicon-o-language')
-          ->schema([
-            Select::make('locale')
-              ->label(__('admin.language'))
-              ->options([
-                'en' => __('admin.language_en'),
-                'ar' => __('admin.language_ar'),
-              ])
-              ->default(fn(): string => app()->getLocale())
-              ->required()
-              ->native(false),
-          ])
-          ->action(function (array $data, Component $livewire): void {
-            session()->put(SetPanelLocale::SESSION_KEY, $data['locale']);
-            app()->setLocale($data['locale']);
-
-            // Reload the current page so every label re-renders in the new
-            // language (Filament also flips the layout direction for Arabic).
-            $livewire->redirect(request()->header('Referer') ?? url('/admin'));
-          }),
-      ])
+      // Language switch: one click on a circle beside the avatar that shows
+      // the other language's code (EN <-> AR). No dialog, no select. The POST
+      // route lives inside the panel so only signed-in admins can use it.
+      ->renderHook(
+        PanelsRenderHook::USER_MENU_BEFORE,
+        fn () => view('filament.topbar.language-switcher'),
+      )
+      ->authenticatedRoutes(function (): void {
+        Route::post('/language/{locale}', SwitchPanelLocaleController::class)
+          ->name('language');
+      })
       ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
       ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
       ->pages([
