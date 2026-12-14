@@ -27,7 +27,15 @@ class SetPanelLocale
    */
   public function handle(Request $request, Closure $next): Response
   {
-    $locale = $request->session()->get(self::SESSION_KEY, config('app.locale'));
+    // Session first (the current visit), then the admin's saved preference so a
+    // new session/device keeps their language, then the app default.
+    $locale = $request->session()->get(self::SESSION_KEY);
+
+    if (blank($locale) && ($user = $request->user())) {
+      $locale = $user->locale;
+    }
+
+    $locale ??= config('app.locale');
 
     // Ignore stale/unknown values (e.g. a manually edited session) instead of
     // ending up with a locale that has no translation files.

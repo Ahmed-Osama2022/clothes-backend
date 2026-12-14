@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Events\CustomerRegistered;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
@@ -38,6 +39,11 @@ class AuthController extends Controller
     // the shop database is already set up.
     $role = Role::firstOrCreate(['name' => 'customer']);
     $user->roles()->syncWithoutDetaching([$role->id]);
+
+    // Announce the sign-up; the panel's listener turns it into an admin
+    // notification. Dispatched here (not on the model) so staff accounts
+    // created inside the panel never trigger it.
+    CustomerRegistered::dispatch($user);
 
     return $this->respondWithToken($user, $request->validated('device_name'), 201);
   }

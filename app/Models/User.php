@@ -3,8 +3,10 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Http\Middleware\SetLocale;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -24,6 +26,7 @@ class User extends Authenticatable implements FilamentUser
   protected $fillable = [
     'name',
     'email',
+    'locale',
     'password',
   ];
 
@@ -72,6 +75,31 @@ class User extends Authenticatable implements FilamentUser
   public function hasRole(string $name): bool
   {
     return $this->roles()->where('name', $name)->exists();
+  }
+
+  /**
+   * Scope every shop admin (the recipients of panel notifications).
+   *
+   * @param  \Illuminate\Database\Eloquent\Builder<User>  $query
+   * @return \Illuminate\Database\Eloquent\Builder<User>
+   */
+  public function scopeAdmins(Builder $query): Builder
+  {
+    return $query->whereHas('roles', fn (Builder $roles): Builder => $roles->where('name', 'admin'));
+  }
+
+  /**
+   * The language this user reads in the panel.
+   *
+   * Stored in `users.locale` (written when the topbar language circle is used)
+   * so queued admin notifications can be rendered in the recipient's language,
+   * where no session is available. Unknown/stale values fall back to APP_LOCALE.
+   */
+  public function panelLocale(): string
+  {
+    return is_string($this->locale) && in_array($this->locale, SetLocale::SUPPORTED, true)
+      ? $this->locale
+      : (string) config('app.locale');
   }
 
   /**

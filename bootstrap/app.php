@@ -17,6 +17,9 @@ return Application::configure(basePath: dirname(__DIR__))
     commands: __DIR__ . '/../routes/console.php',
     health: '/up',
   )
+  // Discover listeners in app/Listeners (order placed, customer registered):
+  // Laravel 11 only scans that directory when event discovery is enabled.
+  ->withEvents()
   ->withMiddleware(function (Middleware $middleware) {
     // API-only backend: there is no login page. Without this, the default
     // callback calls route('login') and an unauthenticated request fails

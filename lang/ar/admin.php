@@ -70,6 +70,13 @@ return [
     'clear_dates' => 'مسح التواريخ',
     'add_variant' => 'إضافة متغير',
     'edit_product' => 'تعديل المنتج',
+    'change_status' => 'تغيير الحالة',
+  ],
+
+  // Short confirmation toasts (Filament flash notifications).
+  'messages' => [
+    'status_changed' => 'تم تغيير الحالة إلى :status.',
+    'status_changed_bulk' => 'تم تحديث الطلبات المحددة.',
   ],
 
   'fields' => [
@@ -175,6 +182,19 @@ return [
 
   'validation' => [
     'variant_duplicate' => 'هذا المنتج يحتوي بالفعل على متغير بنفس المقاس واللون. افتح ذلك الصف وعدّل مخزونه بدلًا من إضافة نسخة مكررة.',
+  ],
+
+  // Admin bell + desktop (browser) notifications.
+  'notifications' => [
+    'new_order_title' => 'طلب جديد :number',
+    'new_order_body' => 'قام :customer بطلب بقيمة :total (:items عنصر).',
+    'new_customer_title' => 'عميل جديد',
+    'new_customer_body' => 'أنشأ :name حسابًا جديدًا (:email).',
+    'deleted_customer' => 'عميل محذوف',
+    'view' => 'عرض',
+    'enable_desktop' => 'تفعيل إشعارات سطح المكتب',
+    'desktop_enabled_title' => 'إشعارات سطح المكتب مفعّلة',
+    'desktop_enabled_body' => 'ستظهر الطلبات والتسجيلات الجديدة هنا أثناء فتح لوحة التحكم.',
   ],
 
   'statuses' => [

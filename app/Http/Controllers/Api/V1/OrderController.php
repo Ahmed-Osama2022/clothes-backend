@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Events\OrderPlaced;
 use App\Exceptions\OrderConflictException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreOrderRequest;
@@ -156,6 +157,10 @@ class OrderController extends Controller
     });
 
     $order->load(self::RELATIONS)->loadCount('items');
+
+    // Only after the transaction returned: a 409 (stock/zone) rolls back and
+    // must never notify admins about an order that does not exist.
+    OrderPlaced::dispatch($order);
 
     return (new OrderResource($order))->response()->setStatusCode(201);
   }

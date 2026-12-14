@@ -70,6 +70,13 @@ return [
     'clear_dates' => 'Clear dates',
     'add_variant' => 'Add variant',
     'edit_product' => 'Edit product',
+    'change_status' => 'Change status',
+  ],
+
+  // Short confirmation toasts (Filament flash notifications).
+  'messages' => [
+    'status_changed' => 'Status changed to :status.',
+    'status_changed_bulk' => 'Selected orders were updated.',
   ],
 
   'fields' => [
@@ -175,6 +182,19 @@ return [
 
   'validation' => [
     'variant_duplicate' => 'This product already has a variant with the same size and color. Open that row and edit its stock instead of adding a duplicate.',
+  ],
+
+  // Admin bell + desktop (browser) notifications.
+  'notifications' => [
+    'new_order_title' => 'New order :number',
+    'new_order_body' => ':customer placed an order for :total (:items items).',
+    'new_customer_title' => 'New customer',
+    'new_customer_body' => ':name just created an account (:email).',
+    'deleted_customer' => 'Deleted customer',
+    'view' => 'View',
+    'enable_desktop' => 'Enable desktop notifications',
+    'desktop_enabled_title' => 'Desktop notifications are on',
+    'desktop_enabled_body' => 'New orders and sign-ups will pop up here while the panel is open.',
   ],
 
   'statuses' => [

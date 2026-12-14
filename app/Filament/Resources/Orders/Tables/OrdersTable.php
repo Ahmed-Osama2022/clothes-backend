@@ -2,12 +2,13 @@
 
 namespace App\Filament\Resources\Orders\Tables;
 
+use App\Filament\Resources\Orders\Actions\OrderStatusActions;
+use App\Filament\Resources\Orders\Schemas\OrderForm;
 use App\Filament\Support\Money;
 use App\Models\Order;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
-use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -72,15 +73,21 @@ class OrdersTable
       ->filters([
         SelectFilter::make('status')
           ->label(__('admin.fields.status'))
-          ->options(\App\Filament\Resources\Orders\Schemas\OrderForm::statusOptions()),
+          ->options(OrderForm::statusOptions()),
       ])
       ->recordActions([
         ViewAction::make(),
-        EditAction::make(),
+        // No EditAction here: the order edit page only exposes the status, and
+        // that is now one click away in this row. Keeping both would push the
+        // Delete button out of the viewport on narrower screens. The edit page
+        // is still reachable from the view page.
+        // Quick fulfilment: pick the next status without leaving the list.
+        OrderStatusActions::group(),
         DeleteAction::make(),
       ])
       ->toolbarActions([
         BulkActionGroup::make([
+            OrderStatusActions::bulk(),
             DeleteBulkAction::make(),
           ]),
       ]);

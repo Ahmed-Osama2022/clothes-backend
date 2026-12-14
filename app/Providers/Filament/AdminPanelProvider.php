@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Http\Controllers\Admin\AdminNotificationsFeedController;
 use App\Http\Controllers\Admin\SwitchPanelLocaleController;
 use App\Http\Middleware\SetPanelLocale;
 use Filament\Http\Middleware\Authenticate;
@@ -64,9 +65,29 @@ class AdminPanelProvider extends PanelProvider
         PanelsRenderHook::USER_MENU_BEFORE,
         fn () => view('filament.topbar.language-switcher'),
       )
+      // Desktop notifications: the button asks for the browser permission (a
+      // gesture is required), the script at BODY_END polls the feed and raises
+      // native notifications for new alerts. The bell itself is Filament's.
+      ->renderHook(
+        PanelsRenderHook::USER_MENU_BEFORE,
+        fn () => view('filament.topbar.browser-alerts-button'),
+      )
+      ->renderHook(
+        PanelsRenderHook::BODY_END,
+        fn () => view('filament.notifications.browser-alerts-script'),
+      )
+      // Database notifications power the topbar bell; polling keeps the badge
+      // current without websockets.
+      ->databaseNotifications()
+      ->databaseNotificationsPollingInterval('15s')
       ->authenticatedRoutes(function (): void {
         Route::post('/language/{locale}', SwitchPanelLocaleController::class)
           ->name('language');
+
+        // The browser-notification script reads this; scoped to the signed-in
+        // admin and unpublished outside the panel.
+        Route::get('/notifications/feed', AdminNotificationsFeedController::class)
+          ->name('notifications.feed');
       })
       ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
       ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')

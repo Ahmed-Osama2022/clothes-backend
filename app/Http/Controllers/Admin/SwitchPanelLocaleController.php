@@ -31,6 +31,10 @@ class SwitchPanelLocaleController extends Controller
 
     $request->session()->put(SetPanelLocale::SESSION_KEY, $locale);
 
+    // Persist the choice on the user too: queued admin notifications are written
+    // in the recipient's language, where the session is not available.
+    $request->user()?->forceFill(['locale' => $locale])->save();
+
     // Set now so the redirect target is generated with the right direction if
     // anything in this response needs translating.
     app()->setLocale($locale);

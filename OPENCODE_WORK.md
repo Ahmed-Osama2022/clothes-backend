@@ -933,3 +933,88 @@ delivery charge, discount and line totals; the order lines are read-only.
   the same size with another color still allowed), and editing a variant does
   not trip its own unique rule.
   Full suite: **106 passed / 548 assertions**.
+
+## Session 17 — Event-driven admin notifications (bell + desktop)
+
+- Domain events (`app/Events`): `OrderPlaced` (dispatched by `OrderController::store`
+  *after* the checkout transaction returns, so a 409 rollback never notifies) and
+  `CustomerRegistered` (dispatched by `AuthController::register`, not on the model,
+  so staff accounts created in the panel stay silent).
+- Event discovery enabled with `->withEvents()` in `bootstrap/app.php`; the two
+  listeners in `app/Listeners` are queued (`ShouldQueue`) and turn an event into
+  one `AdminAlert` per admin.
+- `app/Support/AdminAlert.php`: the channel-agnostic payload (type, title, body,
+  status, url, icon, meta) with `forOrder()` / `forCustomer()` factories. The
+  Filament bell (`toFilament()`), the feed (`toArray()`) and future push all read
+  from it.
+- `app/Notifications/AdminAlertNotification.php`: `via()` = `['database']` today;
+  `toDatabase()` stores Filament's message plus `type`/`url`/`meta`, and the bell
+  row carries a "View" action that links to the record and marks it read.
+- Language: `users.locale` (new nullable column) is written when the topbar
+  language circle is used; `SetPanelLocale` falls back session → `users.locale` →
+  `APP_LOCALE`. `AdminNotifier` switches to each admin's `panelLocale()` before
+  building the alert, so an English sign-up still emails/bells an Arabic admin in
+  Arabic.
+- Queue: everything is queued (`QUEUE_CONNECTION=database`) — a worker
+  (`php artisan queue:work`) must be running for rows to appear.
+- Filament: `->databaseNotifications()` + `->databaseNotificationsPollingInterval('15s')`.
+- Desktop notifications: `GET /admin/notifications/feed` (inside
+  `authenticatedRoutes`, scoped to the signed-in admin, unread only) plus
+  `resources/views/filament/notifications/browser-alerts-script.blade.php` at
+  `BODY_END`: 15s polling, id de-duplication in localStorage, native
+  `Notification` toasts for rows that arrive after the page load, click → focus +
+  navigate. Permission needs a gesture, so
+  `filament/topbar/browser-alerts-button.blade.php` (a desktop icon beside the
+  language circle) asks for it and disappears after a choice.
+- Push seam: `App\Contracts\PushNotifier` bound to `NullPushNotifier` in
+  `AppServiceProvider`. Nothing is sent yet; swapping the binding (service worker
+  + VAPID/FCM) needs no change to events, listeners or the DTO.
+- Tests (`tests/Feature/AdminNotificationsTest.php`): one row per admin and none
+  for the customer on sign-up, order notification payload (number, total, item
+  count, URL), no notification on a 409 checkout, events dispatched with
+  `Event::fake`, Arabic rendering from `users.locale`, feed scoping/read
+  filtering/guest/customer access, panel renders bell + browser assets, language
+  switch persists `users.locale`, push binding resolves.
+  Full suite: **116 passed / 593 assertions**.
+- Pending approval before it works in the running app: `php artisan migrate`
+  (notifications table + users.locale) and a running queue worker.
+- Applied on 2026-12-14: both migrations ran (`notifications`, `users.locale`);
+  the dev database now has them and `User::admins()` finds 2 admins. A queue
+  worker (`php artisan queue:work`) is still required to write the rows.
+- Browser caveat: the desktop Notification API needs a secure context, so it
+  works on `https://…` or `http://localhost`; on `http://api.clothes.test` the
+  button stays hidden by design (Chrome refuses the permission there).
+
+## Session 18 — Quick order status + notification write-up
+
+- `app/Filament/Resources/Orders/Actions/OrderStatusActions.php` (new): the order
+  list now doubles as the fulfilment queue.
+  - `group()` — a row `ActionGroup` (`->iconButton()`) listing every
+    `Order::STATUSES` entry once, each coloured/iconed like the badge. The current
+    status stays visible but `->disabled()`, so the menu never reorders or hides
+    steps. Visibility reuses `Gate::allows('update', $record)` (same rule as the
+    edit page); `apply()` re-validates the value against `Order::STATUSES` before
+    writing, so a future rename cannot push an unknown string into the column.
+  - `bulk()` — toolbar `BulkAction` with a required status `Select`; one
+    `whereKey($records->modelKeys())->update([...])` for the whole selection,
+    `->deselectRecordsAfterCompletion()` + a success toast.
+- `OrdersTable` (modified): `OrderStatusActions::group()` in `recordActions`,
+  `OrderStatusActions::bulk()` inside the existing `BulkActionGroup`. `EditAction`
+  removed from the row: the edit page only exposes the status (everything else is
+  written by checkout), so it was a two-click detour that also pushed Delete out
+  of the viewport on narrower screens. The edit page stays reachable from the view
+  page; the `OrderForm::statusOptions()` import replaced the old inline FQCN.
+- Lang (`lang/{en,ar}/admin.php`): `buttons.change_status` and a new `messages`
+  group (`status_changed`, `status_changed_bulk`).
+- Tests (`tests/Feature/AdminOrderStatusTest.php`): change from the list,
+  current status disabled while the rest stay enabled, every lifecycle status
+  exists, bulk move only touches the selection, bulk rejects an unknown status.
+- `Notifications.md` (new, project root): full write-up of the Session 17 feature —
+  ASCII architecture diagram, responsibility table, both runtime flows, the
+  `notifications` / `users.locale` data model with a real payload sample, the
+  complete source of all 15 created files, the exact snippets of the 9 modified
+  files, operations (queue worker, polling intervals, browser permission, read
+  state), a "add a new alert type" recipe, the web-push roadmap, trade-off table
+  and a file map.
+- Full suite after this session: **121 passed / 624 assertions**. The temporary
+  screenshot test used to eyeball the row actions was removed.
