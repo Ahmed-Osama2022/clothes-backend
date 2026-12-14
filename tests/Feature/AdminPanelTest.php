@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\Banners\Pages\CreateBanner;
+use App\Filament\Resources\Banners\Pages\EditBanner;
 use App\Filament\Resources\Categories\Pages\CreateCategory;
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Filament\Resources\Products\RelationManagers\VariantsRelationManager;
@@ -16,9 +17,11 @@ use App\Models\ProductVariant;
 use App\Models\Role;
 use App\Models\ShippingZone;
 use App\Models\User;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -180,6 +183,128 @@ class AdminPanelTest extends TestCase
     $this->assertSame('hero', $banner->placement);
     $this->assertSame('Bold Looks', $banner->accent_en);
     $this->assertSame('Just in', $banner->pill_en);
+  }
+
+  public function test_admin_can_quick_fill_a_one_week_schedule_and_save(): void
+  {
+    $this->actingAs($this->admin());
+
+    $banner = Banner::factory()->hero()->create([
+      'starts_at' => null,
+      'ends_at' => null,
+    ]);
+
+    Livewire::test(EditBanner::class, ['record' => $banner->getRouteKey()])
+      // Actions inside a schema need the schema context, not a bare name.
+      ->callAction(TestAction::make('schedule_one_week')->schemaComponent())
+      ->call('save')
+      ->assertHasNoFormErrors();
+
+    $banner->refresh();
+
+    $this->assertNotNull($banner->starts_at);
+    // The picker has `seconds(false)`, so allow the whole minute.
+    $this->assertEqualsWithDelta(now()->addWeek()->timestamp, $banner->ends_at->timestamp, 60);
+  }
+
+  public function test_the_edit_form_prefills_the_one_week_end_date_for_hero_slides(): void
+  {
+    $this->actingAs($this->admin());
+
+    $banner = Banner::factory()->hero()->create([
+      'starts_at' => null,
+      'ends_at' => null,
+    ]);
+
+    Livewire::test(EditBanner::class, ['record' => $banner->getRouteKey()])
+      // The schedule section and its quick-fill buttons render in the header.
+      ->assertSee(__('admin.sections.schedule'))
+      ->assertSee(__('admin.buttons.one_week'))
+      ->assertSee(__('admin.buttons.two_weeks'))
+      ->assertSee(__('admin.buttons.one_month'))
+      ->assertSee(__('admin.buttons.clear_dates'))
+      ->assertSchemaStateSet(function (array $state): array {
+        // The admin sees the default before pressing Save...
+        $this->assertNotNull($state['ends_at'] ?? null);
+        $this->assertEqualsWithDelta(
+          now()->addWeek()->timestamp,
+          Carbon::parse($state['ends_at'])->timestamp,
+          60
+        );
+
+        return [];
+      });
+
+    // ...but opening the page never writes to the database.
+    $this->assertNull($banner->refresh()->ends_at);
+  }
+
+  public function test_hero_slides_get_a_one_week_default_when_the_end_date_is_empty(): void
+  {
+    $this->actingAs($this->admin());
+
+    Livewire::test(CreateBanner::class)
+      ->fillForm([
+        'placement' => 'hero',
+        'sort_order' => 1,
+        'title_en' => 'Default window',
+        'title_ar' => 'نافذة افتراضية',
+      ])
+      ->call('create')
+      ->assertHasNoFormErrors();
+
+    $hero = Banner::query()->where('title_en', 'Default window')->firstOrFail();
+
+    $this->assertNull($hero->starts_at);
+    $this->assertNotNull($hero->ends_at);
+    $this->assertEqualsWithDelta(now()->addWeek()->timestamp, $hero->ends_at->timestamp, 5);
+  }
+
+  public function test_the_hero_default_window_is_counted_from_the_start_date(): void
+  {
+    $this->actingAs($this->admin());
+
+    $starts = now()->addDays(2)->startOfMinute();
+
+    Livewire::test(CreateBanner::class)
+      ->fillForm([
+        'placement' => 'hero',
+        'sort_order' => 1,
+        'title_en' => 'Scheduled hero',
+        'title_ar' => 'هيرو مجدول',
+        'starts_at' => $starts->toDateTimeString(),
+      ])
+      ->call('create')
+      ->assertHasNoFormErrors();
+
+    $hero = Banner::query()->where('title_en', 'Scheduled hero')->firstOrFail();
+
+    $this->assertNotNull($hero->ends_at);
+    $this->assertEqualsWithDelta(
+      $starts->copy()->addWeek()->timestamp,
+      $hero->ends_at->timestamp,
+      5
+    );
+  }
+
+  public function test_non_hero_banners_stay_open_ended_without_an_end_date(): void
+  {
+    $this->actingAs($this->admin());
+
+    Livewire::test(CreateBanner::class)
+      ->fillForm([
+        'placement' => 'announcement',
+        'sort_order' => 1,
+        'title_en' => 'Permanent strip',
+        'title_ar' => 'شريط دائم',
+      ])
+      ->call('create')
+      ->assertHasNoFormErrors();
+
+    $banner = Banner::query()->where('title_en', 'Permanent strip')->firstOrFail();
+
+    $this->assertNull($banner->starts_at);
+    $this->assertNull($banner->ends_at);
   }
 
   public function test_panel_registers_the_language_switcher(): void

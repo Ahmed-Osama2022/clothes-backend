@@ -59,6 +59,14 @@ return [
     'content' => 'Content block',
     'media' => 'Media & link',
     'hero_slide' => 'Hero slider fields',
+    'schedule' => 'Schedule',
+  ],
+
+  'buttons' => [
+    'one_week' => '1 week',
+    'two_weeks' => '2 weeks',
+    'one_month' => '1 month',
+    'clear_dates' => 'Clear dates',
   ],
 
   'fields' => [
@@ -156,6 +164,7 @@ return [
     'banner_title' => 'Main text. Hero: first line of the headline; strip/promo: the main line.',
     'banner_hero' => 'Each row with placement "Hero slider" is one slide, shown in sort order. The fields below are ignored by the other placements.',
     'banner_discount' => 'The bubble shows it with a minus sign in front (e.g. 20% renders as -20%).',
+    'banner_ends_at' => 'Leave empty to use a one-week window for hero slides: the end date is filled automatically on save, counted from the start date (or from today when no start date is set). Other placements can stay open-ended.',
   ],
 
   'statuses' => [

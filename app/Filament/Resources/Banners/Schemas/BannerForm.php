@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Banners\Schemas;
 
 use App\Models\Banner;
+use Filament\Actions\Action;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
@@ -11,7 +12,11 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
+use Filament\Support\Enums\Size;
+use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -42,19 +47,67 @@ class BannerForm
               ->numeric()
               ->default(0)
               ->required(),
+            Toggle::make('is_active')
+              ->label(__('admin.fields.is_active'))
+              ->default(true),
+          ])
+          ->columns(['default' => 1, 'md' => 2]),
+
+        // Schedule is separated so the quick-fill buttons sit next to the dates
+        // they change. Clicking a button only fills the fields; the admin still
+        // presses Save, exactly like a manual edit.
+        Section::make(__('admin.sections.schedule'))
+          ->description(__('admin.helpers.banner_schedule'))
+          ->afterHeader([
+            Action::make('schedule_one_week')
+              ->label(__('admin.buttons.one_week'))
+              ->icon(Heroicon::OutlinedCalendarDays)
+              ->color('gray')
+              ->button()
+              ->size(Size::Small)
+              ->action(function (Set $set): void {
+                $set('starts_at', now());
+                $set('ends_at', now()->addWeek());
+              }),
+            Action::make('schedule_two_weeks')
+              ->label(__('admin.buttons.two_weeks'))
+              ->color('gray')
+              ->button()
+              ->size(Size::Small)
+              ->action(function (Set $set): void {
+                $set('starts_at', now());
+                $set('ends_at', now()->addWeeks(2));
+              }),
+            Action::make('schedule_one_month')
+              ->label(__('admin.buttons.one_month'))
+              ->color('gray')
+              ->button()
+              ->size(Size::Small)
+              ->action(function (Set $set): void {
+                $set('starts_at', now());
+                $set('ends_at', now()->addMonth());
+              }),
+            Action::make('schedule_clear')
+              ->label(__('admin.buttons.clear_dates'))
+              ->color('danger')
+              ->button()
+              ->size(Size::Small)
+              ->action(function (Set $set): void {
+                $set('starts_at', null);
+                $set('ends_at', null);
+              }),
+          ])
+          ->schema([
             DateTimePicker::make('starts_at')
               ->label(__('admin.fields.starts_at'))
               ->seconds(false)
               ->nullable(),
             DateTimePicker::make('ends_at')
               ->label(__('admin.fields.ends_at'))
-              ->helperText(__('admin.helpers.banner_schedule'))
+              ->helperText(__('admin.helpers.banner_ends_at'))
               ->seconds(false)
               ->after('starts_at')
               ->nullable(),
-            Toggle::make('is_active')
-              ->label(__('admin.fields.is_active'))
-              ->default(true),
           ])
           ->columns(['default' => 1, 'md' => 2]),
 
@@ -176,6 +229,35 @@ class BannerForm
               ->columnSpanFull(),
           ]),
       ]);
+  }
+
+  /**
+   * Default a hero slide to a one-week campaign when the admin leaves the end
+   * date empty.
+   *
+   * Hero slides are temporary campaigns, so "no end date" is almost always a
+   * forgotten field rather than "run forever". The window starts from
+   * `starts_at` when it is set (a scheduled campaign), otherwise from the
+   * moment the record is saved (the edit page date). Other placements are left
+   * untouched: the announcement strip is permanent by design.
+   *
+   * Called from CreateBanner/EditBanner, so it affects both the panel and
+   * anything else that saves through Filament.
+   *
+   * @param  array<string, mixed>  $data
+   * @return array<string, mixed>
+   */
+  public static function withScheduleDefault(array $data): array
+  {
+    if (($data['placement'] ?? null) !== 'hero' || filled($data['ends_at'] ?? null)) {
+      return $data;
+    }
+
+    $data['ends_at'] = filled($data['starts_at'] ?? null)
+      ? Carbon::parse($data['starts_at'])->addWeek()
+      : now()->addWeek();
+
+    return $data;
   }
 
   /**

@@ -848,3 +848,21 @@ delivery charge, discount and line totals; the order lines are read-only.
   `BannerLink`; `heroSlides` removed from `src/data/site.js` and unused
   `hero.shopNow` / `hero.exploreCollection` i18n keys removed. Dev DB migrated
   and re-seeded (user-approved); hero renders from the API in the browser.
+
+### 6. Panel schedule UX (hero campaigns)
+- Hero end dates are the field admins forget. `BannerForm` now has a dedicated
+  **Schedule** section (`admin.sections.schedule`) holding both pickers, with
+  quick-fill buttons in its header: `1 week`, `2 weeks`, `1 month`,
+  `Clear dates`. Each button only writes form state via `Set` — the admin still
+  presses Save, so behaviour matches a manual edit.
+- `BannerForm::withScheduleDefault()`: for `placement = hero` with an empty
+  `ends_at`, it fills `starts_at + 1 week`, or `now() + 1 week` when no start
+  date is set. Announcement/promo stay open-ended on purpose.
+- Wired into `CreateBanner::mutateFormDataBeforeCreate`,
+  `EditBanner::mutateFormDataBeforeSave` (what gets stored) and
+  `EditBanner::mutateFormDataBeforeFill` (the default is visible in the picker
+  before saving; nothing is persisted until Save).
+- EN/AR labels for the section, buttons and the new `banner_ends_at` helper.
+- Tests: quick-fill + save writes `now + 1 week`, edit form prefill (and no DB
+  write on open), create-time default, start-date basis, non-hero stays null.
+  Full suite: **96 passed / 486 assertions**.
