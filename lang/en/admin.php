@@ -170,6 +170,11 @@ return [
     'banner_ends_at' => 'Leave empty to use a one-week window for hero slides: the end date is filled automatically on save, counted from the start date (or from today when no start date is set). Other placements can stay open-ended.',
     'variants_empty' => 'Variants hold the sizes and colors customers can buy. Add the first one to start selling this product.',
     'variants_empty_view' => 'Variants hold the sizes and colors customers can buy. Open the product editor to add the first one.',
+    'variant_options' => 'Size and both colors are required: they identify the variant and the storefront shows the matching one per language.',
+  ],
+
+  'validation' => [
+    'variant_duplicate' => 'This product already has a variant with the same size and color. Open that row and edit its stock instead of adding a duplicate.',
   ],
 
   'statuses' => [

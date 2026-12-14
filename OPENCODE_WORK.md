@@ -910,3 +910,26 @@ delivery charge, discount and line totals; the order lines are read-only.
 - Tests: the topbar offers AR/EN in both directions, POST stores the session
   locale, unknown locales 404, guests are redirected to the panel login.
   Full suite: **102 passed / 519 assertions**.
+
+## Session 16 — Required variant fields + duplicate guard
+
+- `ProductVariantForm`: `size`, `color_en`, `color_ar` are now `->required()`
+  (and `->trim()`). They are `NOT NULL` in `product_variants`, so leaving one
+  empty used to fail on insert with
+  `SQLSTATE[23000] NOT NULL constraint failed: product_variants.color_ar`
+  instead of showing a form error. `size` also carries a one-line helper
+  (`helpers.variant_options`) explaining why the options are mandatory.
+- Duplicate guard: `size` uses a scoped `->unique()` on `product_variants`
+  that compares `product_id` + `color_en` and ignores the edited record, so the
+  composite unique index `(product_id, size, color_en)` is reported as a
+  validation error on the row instead of a 500. The product id comes from the
+  relation manager's owner record (no product field there) or from
+  `product_id` on the standalone resource. Message:
+  `admin.validation.variant_duplicate` (EN/AR).
+- Verified both fill paths: the relation manager's `create_variant` modal and
+  the standalone `/admin/product-variants/create` page.
+- Tests: required errors for the three options, a successful create from the
+  product page, duplicate size+color blocked (same combo on another product and
+  the same size with another color still allowed), and editing a variant does
+  not trip its own unique rule.
+  Full suite: **106 passed / 548 assertions**.

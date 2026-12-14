@@ -171,6 +171,119 @@ class AdminPanelTest extends TestCase
       );
   }
 
+  public function test_adding_a_variant_requires_size_and_both_colors(): void
+  {
+    $this->actingAs($this->admin());
+
+    $product = Product::factory()->create();
+
+    // size/color_en/color_ar are NOT NULL in the schema; without the required
+    // rules the insert failed with a raw SQL constraint error.
+    Livewire::test(VariantsRelationManager::class, [
+      'ownerRecord' => $product,
+      'pageClass' => EditProduct::class,
+    ])
+      ->mountTableAction('create_variant')
+      ->setTableActionData(['quantity' => 2])
+      ->callMountedTableAction()
+      ->assertHasTableActionErrors(['size', 'color_en', 'color_ar']);
+
+    $this->assertSame(0, $product->variants()->count());
+  }
+
+  public function test_admin_can_add_the_first_variant_from_the_product_page(): void
+  {
+    $this->actingAs($this->admin());
+
+    $product = Product::factory()->create();
+
+    Livewire::test(VariantsRelationManager::class, [
+      'ownerRecord' => $product,
+      'pageClass' => EditProduct::class,
+    ])
+      ->mountTableAction('create_variant')
+      ->setTableActionData([
+        'size' => 'M',
+        'color_en' => 'White',
+        'color_ar' => 'أبيض',
+        'quantity' => 4,
+      ])
+      ->callMountedTableAction()
+      ->assertHasNoTableActionErrors();
+
+    $this->assertSame(1, $product->variants()->count());
+    $this->assertSame(4, $product->variants()->first()->quantity);
+  }
+
+  public function test_a_product_cannot_have_two_variants_with_the_same_size_and_color(): void
+  {
+    $this->actingAs($this->admin());
+
+    $product = Product::factory()->create();
+    ProductVariant::factory()->for($product)->create([
+      'size' => 'M',
+      'color_en' => 'White',
+    ]);
+
+    // The composite unique index (product_id, size, color_en) is guarded by a
+    // readable validation message instead of a failing insert.
+    Livewire::test(VariantsRelationManager::class, [
+      'ownerRecord' => $product,
+      'pageClass' => EditProduct::class,
+    ])
+      ->mountTableAction('create_variant')
+      ->setTableActionData([
+        'size' => 'M',
+        'color_en' => 'White',
+        'color_ar' => 'أبيض',
+        'quantity' => 1,
+      ])
+      ->callMountedTableAction()
+      ->assertHasTableActionErrors(['size']);
+
+    $this->assertSame(1, $product->variants()->count());
+
+    // The same size is fine with another color, and another product can reuse
+    // the exact combination.
+    Livewire::test(VariantsRelationManager::class, [
+      'ownerRecord' => $product,
+      'pageClass' => EditProduct::class,
+    ])
+      ->mountTableAction('create_variant')
+      ->setTableActionData([
+        'size' => 'M',
+        'color_en' => 'Black',
+        'color_ar' => 'أسود',
+        'quantity' => 1,
+      ])
+      ->callMountedTableAction()
+      ->assertHasNoTableActionErrors();
+
+    $this->assertSame(2, $product->variants()->count());
+  }
+
+  public function test_editing_a_variant_does_not_trigger_its_own_duplicate_rule(): void
+  {
+    $this->actingAs($this->admin());
+
+    $product = Product::factory()->create();
+    $variant = ProductVariant::factory()->for($product)->create([
+      'size' => 'L',
+      'color_en' => 'Beige',
+    ]);
+
+    Livewire::test(VariantsRelationManager::class, [
+      'ownerRecord' => $product,
+      'pageClass' => EditProduct::class,
+    ])
+      ->mountTableAction('edit', $variant)
+      ->setTableActionData(['quantity' => 9])
+      ->callMountedTableAction()
+      ->assertHasNoTableActionErrors();
+
+    $this->assertSame(9, $variant->refresh()->quantity);
+  }
+
   public function test_creating_a_product_lands_on_the_edit_page_where_variants_are_added(): void
   {
     $this->actingAs($this->admin());
