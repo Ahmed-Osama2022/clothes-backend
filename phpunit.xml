@@ -19,6 +19,10 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <!-- Broadcast events implement ShouldBroadcast, so the sync queue would
+             execute them inline and try to reach a live Reverb server. The null
+             broadcaster records nothing and touches no socket. -->
+        <env name="BROADCAST_CONNECTION" value="null"/>
         <!-- Tests assert the English docs examples, so pin the locale instead of
              inheriting APP_LOCALE=ar from .env. -->
         <env name="APP_LOCALE" value="en"/>

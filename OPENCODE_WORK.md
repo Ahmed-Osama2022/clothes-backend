@@ -1018,3 +1018,57 @@ delivery charge, discount and line totals; the order lines are read-only.
   and a file map.
 - Full suite after this session: **121 passed / 624 assertions**. The temporary
   screenshot test used to eyeball the row actions was removed.
+
+## Session 19 — Reverb websockets, all polling removed
+
+The bell and the desktop toast used to *read* their new rows on a 15 s timer
+(`POST /livewire/update` for Filament's bell + `GET /admin/notifications/feed`
+for our script = 8 requests/minute). Notifications were already event-driven on
+the write side; only the read side was polling. Replaced it with a websocket so
+an idle panel now sends **no periodic requests at all**.
+
+- `composer require laravel/reverb` (`^1.13`, MIT, self-hosted). `config/reverb.php`
+  published; `config/filament.php` published with `broadcasting.echo` filled for
+  Reverb (Filament's compiled JS already bundles `laravel-echo` + `pusher-js`, so
+  no npm build was needed). Framework default `config/broadcasting.php` already
+  ships the `reverb` connection — not published.
+- `.env` (approved): `BROADCAST_CONNECTION=reverb` + `REVERB_APP_ID/KEY/SECRET`,
+  `REVERB_HOST=api.clothes.test`, `REVERB_PORT=8080`, `REVERB_SCHEME=http`.
+  **`.env.example` still says `log` — pending your approval (protected file).**
+- `routes/channels.php` (new): `Broadcast::channel('App.Models.User.{id}')` so an
+  admin may only join their own channel. Channel params arrive as strings, hence
+  the `(int)` cast. Loaded by `->withBroadcasting(...)` in `bootstrap/app.php`,
+  which also registers `POST /broadcasting/auth` behind the web/session guard.
+- `app/Events/AdminAlertBroadcast.php` (new): `ShouldBroadcast` event carrying
+  `AdminAlert::toArray()` on the admin's private channel, `broadcastAs()`
+  `admin-alert`. Queued (not `ShouldBroadcastNow`) so a websocket outage retries
+  the broadcast job only, never the already-committed notification insert.
+- `AdminNotifier` now dispatches, per admin, after `sendNow()`:
+  Filament's `DatabaseNotificationsSent` (bell refresh, no payload) and
+  `AdminAlertBroadcast` (toast payload).
+- `AdminPanelProvider`: `->databaseNotificationsPollingInterval(null)` (renders no
+  `wire:poll` at all) and the feed route removed.
+- `resources/views/filament/notifications/browser-alerts-script.blade.php`:
+  rewritten from `setInterval` + `fetch` to a single
+  `Echo.private('App.Models.User.{id}').listen('.admin-alert', …)` subscription,
+  with `EchoLoaded` fallback and an SPA-safe subscribe guard.
+- Deleted `app/Http/Controllers/Admin/AdminNotificationsFeedController.php` — dead
+  with the timers.
+- `phpunit.xml`: `BROADCAST_CONNECTION=null` so `ShouldBroadcast` events never
+  open a socket in tests (sync queue would otherwise hit Reverb inline).
+- Tests: the two feed tests became
+  `test_a_new_alert_is_pushed_to_the_admins_private_channel` (channel name +
+  `admin-alert` + payload) and
+  `test_an_admin_can_only_subscribe_to_their_own_notification_channel`
+  (200 for own id, 403 for another admin, via a locally-signed Reverb auth);
+  `test_the_panel_receives_notifications_over_websockets_without_polling`
+  asserts `getDatabaseNotificationsPollingInterval() === null`, no feed route,
+  `EchoFactory` + channel + `.admin-alert` in the HTML and no `setInterval`.
+  Full suite: **121 passed / 624 assertions**.
+- Verified: `php artisan route:list` shows `broadcasting/auth`; `reverb:start`
+  binds `0.0.0.0:8080`; a `BroadcastEvent` job hand-delivered to Reverb without
+  error; the rendered panel HTML contains no `wire:poll` and no `setInterval`.
+- Runtime requirement: **two** daemons — `php artisan queue:work` and
+  `php artisan reverb:start`.
+- `Notifications.md` rewritten for the websocket architecture (diagram, flows,
+  new files 4.10/4.11, rewritten 4.12, operations, trade-offs, file map).

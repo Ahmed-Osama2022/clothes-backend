@@ -10,7 +10,8 @@ yet. Two events produce an alert:
 1. a customer places an order (`POST /api/v1/orders`),
 2. someone registers a storefront account (`POST /api/v1/auth/register`).
 
-The alert reaches the admin in two ways:
+The alert reaches the admin in two ways, both over a **websocket** (Laravel
+Reverb) — nothing is polled:
 
 - **Filament database notifications** — the bell in the topbar, with an unread
   badge and a modal listing the alerts.
@@ -18,8 +19,9 @@ The alert reaches the admin in two ways:
   panel while it is open, using the browser `Notification` API.
 
 A third channel, **web push**, is deliberately not implemented; the code
-contains a seam for it (§8.2) so it can be added without touching events,
-listeners or controllers.
+contains a seam for it (§8) so it can be added without touching events,
+listeners or controllers. Web push is the only way to reach an admin whose panel
+tab is closed — websockets still need an open tab.
 
 ---
 
@@ -45,18 +47,22 @@ listeners or controllers.
               ┌────────────────▼───┐      ┌─────▼──────────────────────────────┐
               │ notifications table│      │ future: PushChannel / toWebPush()  │
               └────────┬───────────┘      └────────────────────────────────────┘
-                       │
-        ┌──────────────┴───────────────┐
-        │                              │
-┌───────▼─────────────┐      ┌─────────▼──────────────────────────┐
-│ Filament bell       │      │ GET /admin/notifications/feed      │
-│ (polls every 15 s)  │      │ (JSON, unread, scoped to caller)   │
-└─────────────────────┘      └─────────┬──────────────────────────┘
-                                       │ fetch every 15 s
-                             ┌─────────▼──────────────────────────┐
-                             │ browser-alerts-script.blade.php    │
-                             │ new Notification(title, { body })  │
-                             └────────────────────────────────────┘
+                       │ read on page render
+       ┌───────────────┴────────────────┐
+       │                                │
+┌──────▼──────────────┐        ┌────────▼─────────────────────────────┐
+│ Filament bell       │        │ Reverb (websocket)                   │
+│ badge + modal       │        │  private-App.Models.User.{id}        │
+└──────▲──────────────┘        └────────▲─────────────────────────────┘
+       │                                │
+       │  .database-notifications.sent  │  .admin-alert
+       │  (DatabaseNotificationsSent)   │  (AdminAlertBroadcast)
+       │                                │
+       └──────────┬─────────────────────┘
+                  │ both dispatched per admin inside the queued listener
+       ┌──────────▼─────────────────────────────────────────────────┐
+       │ browser-alerts-script.blade.php → new Notification(title)  │
+       └────────────────────────────────────────────────────────────┘
 ```
 
 ### Responsibilities
@@ -70,18 +76,29 @@ listeners or controllers.
 | Fan-out | `App\Support\AdminNotifier` | one alert per admin, in their language |
 | Payload | `App\Support\AdminAlert` | channel-agnostic content of one alert |
 | Delivery | `App\Notifications\AdminAlertNotification` | writes the `notifications` row |
-| Panel | `AdminPanelProvider` | bell, polling, feed route, render hooks |
-| Feed | `AdminNotificationsFeedController` | JSON for the browser script |
-| Browser | Blade partials | permission button + polling script |
+| Push (WS) | `App\Events\AdminAlertBroadcast` | translated payload for the toast |
+| Push (WS) | `Filament\Notifications\Events\DatabaseNotificationsSent` | "bell, refresh" signal |
+| Channel ACL | `routes/channels.php` | only the owner may join their channel |
+| Panel | `AdminPanelProvider` | bell (no polling), render hooks, language route |
+| Browser | Blade partials | permission button + websocket listener |
 | Push seam | `App\Contracts\PushNotifier` + `NullPushNotifier` | placeholder for web push |
 
 ### Why events
 
 The checkout/registration controllers only announce *what happened*. They know
-nothing about the panel, the bell, the feed or any future channel. Adding a
+nothing about the panel, the bell, the websocket or any future channel. Adding a
 channel (push, Slack, mail) is a listener change, never a controller change —
 and other features (analytics, customer e-mails) can subscribe to the same two
 events without duplicating logic.
+
+### Why a websocket and not polling
+
+The read side is a delivery problem, not a trigger: the row exists the moment
+the listener runs. HTTP cannot push, so the only two options are "ask again
+every N seconds" or "keep a socket open". Since Reverb is MIT-licensed and
+self-hosted, the panel keeps a socket open and the server pushes only when
+something actually happened — zero requests when the shop is idle. The panel
+therefore sends **no periodic traffic at all**: no `wire:poll`, no `setInterval`.
 
 ---
 
@@ -98,12 +115,14 @@ events without duplicating logic.
 4. The queued listener `NotifyAdminsOfNewOrder` runs in the queue worker,
    loads `items` + `user`, and calls `AdminNotifier::sendToAdmins()`.
 5. `AdminNotifier` iterates every admin (`User::admins()`), switches the app
-   locale to that admin's `panelLocale()`, builds `AdminAlert::forOrder($order)`
-   and sends `AdminAlertNotification` via `Notification::sendNow()`.
-6. Each admin gets **one row** in `notifications`, containing the Filament
-   message plus `type`, `url` and `meta`.
-7. The bell picks it up on its next poll (15 s) and the browser script raises a
-   native notification on its next poll (15 s).
+   locale to that admin's `panelLocale()` and, per admin:
+   - writes **one row** in `notifications` via `Notification::sendNow()`;
+   - dispatches `DatabaseNotificationsSent` → the bell re-renders its badge;
+   - dispatches `AdminAlertBroadcast` → the toast gets title/body/url.
+6. Both events are `ShouldBroadcast`, so they become queued `BroadcastEvent`
+   jobs; the worker hands them to Reverb.
+7. Reverb pushes to that admin's private channel. The bell and the toast script
+   react immediately — no fetch, no timer.
 
 ### 2.2 Someone registers
 
@@ -117,12 +136,14 @@ observer), staff accounts created inside the panel never notify admins.
 
 1. The admin clicks the desktop icon in the topbar (visible only while the
    browser has not been asked yet) → `Notification.requestPermission()`.
-2. The script polls `/admin/notifications/feed` every 15 s.
-3. The **first** poll after a page load only records the ids it sees
-   (`sessionStorage: …:primed`) so opening the panel does not replay history.
-4. On later polls, every unseen id produces `new Notification(title, { body, tag })`.
-   `tag` is the notification id, so the OS replaces rather than stacks duplicates.
-5. Clicking the toast focuses the panel and navigates to the alert's `url`.
+2. The Blade script subscribes once to `private-App.Models.User.{id}` and
+   listens for `.admin-alert`.
+3. When the queued listener broadcasts, the handler raises
+   `new Notification(title, { body, tag })`. `tag` is built from the alert type
+   and record id, so a replayed broadcast replaces the toast instead of stacking.
+4. Clicking the toast focuses the panel and navigates to the alert's `url`.
+5. Nothing is replayed on page load: only events that arrive while the socket is
+   open produce a toast. History lives in the bell.
 
 ---
 
@@ -137,7 +158,7 @@ observer), staff accounts created inside the panel never notify admins.
 | `notifiable_type` / `notifiable_id` | morph | always `App\Models\User` here |
 | `data` | text (JSON) | the Filament message + our extra keys |
 | `read_at` | timestamp, nullable | read state is **per admin** |
-| `created_at`, `updated_at` | timestamps | ordering for the feed |
+| `created_at`, `updated_at` | timestamps | ordering in the bell |
 
 ### 3.2 `users.locale`
 
@@ -174,8 +195,8 @@ no session.
 }
 ```
 
-Filament ignores `type`, `url` and `meta`; they exist for the browser feed and
-for future channels. `duration: persistent` is what makes a database
+Filament ignores `type`, `url` and `meta`; they exist for the websocket payload
+and for future channels. `duration: persistent` is what makes a database
 notification stay in the bell instead of fading like a toast.
 
 ---
@@ -200,7 +221,7 @@ use Illuminate\Foundation\Events\Dispatchable;
  * Dispatched by the API controller *after* the checkout transaction commits, so
  * a rolled-back order never notifies anyone. Listeners (see app/Listeners) turn
  * it into admin notifications; nothing in the checkout path knows about the
- * panel, the bell or the browser feed.
+ * panel, the bell or the websocket channel.
  */
 class OrderPlaced
 {
@@ -273,7 +294,7 @@ use Filament\Notifications\Notification as FilamentNotification;
  * One admin-facing alert, independent of the channel that delivers it.
  *
  * Every listener builds one of these, and each channel renders from it:
- * the database bell (`toFilament()`), the browser feed (`toArray()`) and, when
+ * the database bell (`toFilament()`), the websocket toast (`toArray()`) and, when
  * web push ships, `toWebPush()`. Keeping the payload in one object means a new
  * channel never touches the events, the listeners or the controllers.
  */
@@ -388,7 +409,7 @@ final class AdminAlert
   }
 
   /**
-   * The shape the browser-notification feed and future channels read.
+   * The shape the websocket payload and future channels read.
    *
    * @return array<string, mixed>
    */
@@ -428,9 +449,11 @@ Fan-out with the locale dance.
 
 namespace App\Support;
 
+use App\Events\AdminAlertBroadcast;
 use App\Models\User;
 use App\Notifications\AdminAlertNotification;
 use Closure;
+use Filament\Notifications\Events\DatabaseNotificationsSent;
 use Illuminate\Support\Facades\Notification;
 
 /**
@@ -439,6 +462,10 @@ use Illuminate\Support\Facades\Notification;
  * The factory is a closure (instead of a ready AdminAlert) because the title and
  * body are translated: they must be built *after* switching to the recipient's
  * locale, which is why the same event can produce different text per admin.
+ *
+ * Delivery is two broadcasts and one insert per admin, never a periodic poll:
+ * - `DatabaseNotificationsSent` tells Filament's bell to re-render its badge.
+ * - `AdminAlertBroadcast` carries the translated payload for the desktop toast.
  */
 final class AdminNotifier
 {
@@ -455,9 +482,22 @@ final class AdminNotifier
       foreach ($admins as $admin) {
         app()->setLocale($admin->panelLocale());
 
+        // Built inside the loop: the text follows the recipient's language, so
+        // the same event can produce English for one admin and Arabic for another.
+        $alert = $buildAlert();
+
         // sendNow: the listeners are queued already, so handing the message to
         // the notification sender directly keeps one queue job per event.
-        Notification::sendNow($admin, new AdminAlertNotification($buildAlert()));
+        Notification::sendNow($admin, new AdminAlertNotification($alert));
+
+        // Filament's own signal — the bell's JS listens to
+        // `.database-notifications.sent` on the user's private channel and
+        // calls $refresh() instead of polling every N seconds.
+        DatabaseNotificationsSent::dispatch($admin);
+
+        // Our payload event — the topbar toast script listens to `.admin-alert`
+        // and needs the title/body, which Filament's signal does not carry.
+        AdminAlertBroadcast::dispatch($admin, $alert->toArray());
       }
     } finally {
       // Queue workers are long-lived: never leak a recipient's locale.
@@ -479,6 +519,12 @@ Key details:
 - `Notification::sendNow()` is intentional: the listener is already queued, so
   sending now keeps one queue job per event instead of one per admin. (Filament's
   own `DatabaseNotification` implements `ShouldQueue`, which would double-queue.)
+- The **order matters**: the row is written before either broadcast, so a client
+  that reacts to the signal finds the notification already in the database.
+- Two broadcasts per admin per event is deliberate: Filament's signal has no
+  payload (the bell only re-queries), while the toast needs the already
+  translated text. Sending one custom event to the bell would not be understood
+  by Filament's component.
 
 ### 4.5 `app/Notifications/AdminAlertNotification.php`
 
@@ -496,10 +542,10 @@ use Illuminate\Notifications\Notification;
  * Delivers an AdminAlert to one admin.
  *
  * `via()` is the single place that grows when a channel is added: today the
- * database (Filament bell + browser feed); later `PushChannel` alongside it,
- * served by `toWebPush()`. The class deliberately does not implement
- * `ShouldQueue`: the listeners are already queued, so sending now inside the
- * worker keeps this to one job per event instead of one per recipient.
+ * database (Filament bell); later `PushChannel` alongside it, served by
+ * `toWebPush()`. The class deliberately does not implement `ShouldQueue`: the
+ * listeners are already queued, so sending now inside the worker keeps this to
+ * one job per event instead of one per recipient.
  */
 class AdminAlertNotification extends Notification
 {
@@ -518,8 +564,8 @@ class AdminAlertNotification extends Notification
   }
 
   /**
-   * Stored payload: Filament's own message array plus the feed-only keys the
-   * bell ignores (type/url/meta) so the browser script can deep-link.
+   * Stored payload: Filament's own message array plus the extra keys the bell
+   * ignores (type/url/meta) so other clients can deep-link.
    *
    * @return array<string, mixed>
    */
@@ -685,126 +731,180 @@ class NullPushNotifier implements PushNotifier
 }
 ```
 
-### 4.10 `app/Http/Controllers/Admin/AdminNotificationsFeedController.php`
+### 4.10 `app/Events/AdminAlertBroadcast.php`
 
-The JSON the browser script polls.
+The toast payload over the socket.
 
 ```php
 <?php
 
-namespace App\Http\Controllers\Admin;
+namespace App\Events;
 
-use App\Http\Controllers\Controller;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
-use Illuminate\Notifications\DatabaseNotification;
+use App\Models\User;
+use App\Support\AdminAlert;
+use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Broadcasting\PrivateChannel;
+use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Foundation\Events\Dispatchable;
+use Illuminate\Queue\SerializesModels;
 
 /**
- * JSON feed behind the topbar's browser (desktop) notifications.
+ * Pushes one admin alert over the websocket so the panel can raise a desktop
+ * toast without asking the server again.
  *
- * Filament's bell already polls its own endpoint, but that markup is not easy to
- * inspect from a script, so this endpoint exposes the same rows in a stable
- * shape: the browser script only needs ids, text and a target URL.
+ * Filament has its own `DatabaseNotificationsSent` event, but it is only a
+ * signal ("something arrived, re-render the bell") with no payload. The toast
+ * needs the already-translated title/body, so this event carries the exact
+ * array a channel-agnostic client expects (`AdminAlert::toArray()`).
  *
- * Registered inside the panel's authenticated routes, so the caller is always a
- * signed-in admin and the query is scoped to their own notifications.
+ * Implements `ShouldBroadcast` (i.e. queued) instead of `ShouldBroadcastNow`:
+ * the notification row is already written when this is dispatched, and if the
+ * websocket server is down the *broadcast* job fails and retries — the listener
+ * job is untouched, so admins never get duplicate bell entries.
  */
-class AdminNotificationsFeedController extends Controller
+class AdminAlertBroadcast implements ShouldBroadcast
 {
-  /**
-   * Cap the payload: the script only needs what just arrived.
-   */
-  private const LIMIT = 15;
+  use Dispatchable;
+  use InteractsWithSockets;
+  use SerializesModels;
 
   /**
-   * Newest unread notifications of the current admin.
+   * @param  array<string, mixed>  $payload  AdminAlert::toArray() result.
    */
-  public function __invoke(Request $request): JsonResponse
+  public function __construct(
+    public readonly User $user,
+    public readonly array $payload,
+  ) {}
+
+  /**
+   * The admin's own private channel (same naming Filament uses for the bell).
+   *
+   * @return array<int, PrivateChannel>
+   */
+  public function broadcastOn(): array
   {
-    $user = $request->user();
+    $channel = method_exists($this->user, 'receivesBroadcastNotificationsOn')
+      ? $this->user->receivesBroadcastNotificationsOn()
+      : str_replace('\\', '.', $this->user::class) . '.' . $this->user->getKey();
 
-    // Only unread rows: the bell is where an admin reviews history, while a
-    // desktop toast that repeats read items would be noise.
-    $notifications = $user->unreadNotifications()
-      ->latest()
-      ->limit(self::LIMIT)
-      ->get()
-      ->map(fn (DatabaseNotification $notification): array => [
-        'id' => $notification->getKey(),
-        // Written by AdminAlertNotification::toDatabase().
-        'type' => $notification->data['type'] ?? 'alert',
-        'title' => $notification->data['title'] ?? '',
-        'body' => $notification->data['body'] ?? '',
-        'status' => $notification->data['status'] ?? null,
-        'url' => $notification->data['url'] ?? null,
-        'icon' => $notification->data['icon'] ?? null,
-        'meta' => $notification->data['meta'] ?? [],
-        'createdAt' => $notification->created_at?->toIso8601String(),
-      ]);
+    return [new PrivateChannel($channel)];
+  }
 
-    return response()->json([
-      'data' => $notifications,
-      'unreadCount' => $user->unreadNotifications()->count(),
-    ]);
+  /**
+   * Event name the browser listens for (leading dot in Echo = custom name).
+   */
+  public function broadcastAs(): string
+  {
+    return 'admin-alert';
+  }
+
+  /**
+   * The toast content, straight from the AdminAlert DTO.
+   *
+   * @return array<string, mixed>
+   */
+  public function broadcastWith(): array
+  {
+    return $this->payload;
   }
 }
 ```
 
-Response example:
+Notes:
 
-```json
-{
-  "data": [
-    {
-      "id": "9c5f1a76-...",
-      "type": "order",
-      "title": "New order ORD-2026-000012",
-      "body": "George Schinner placed an order for L.E 573.46 (2 items).",
-      "status": "success",
-      "url": "http://api.clothes.test/admin/orders/12",
-      "icon": "heroicon-o-shopping-bag",
-      "meta": { "orderId": 12, "orderNumber": "ORD-2026-000012", "items": 2 },
-      "createdAt": "2026-12-14T22:41:37+00:00"
-    }
-  ],
-  "unreadCount": 1
-}
+- Channel resolution mirrors Filament's `DatabaseNotifications::getBroadcastChannel()`:
+  `receivesBroadcastNotificationsOn()` when the model defines it, otherwise
+  `App\Models\User.{id}`. Both the bell and the toast therefore land on the
+  same private channel.
+- `broadcastAs()` is the event name on the wire; Echo listens with a leading dot
+  (`.admin-alert`) for custom names.
+- `ShouldBroadcast` rather than `ShouldBroadcastNow`: the broadcast is a queued
+  `BroadcastEvent` job. If Reverb is down, only that job retries — the
+  notification insert is already committed and cannot run twice.
+
+### 4.11 `routes/channels.php`
+
+The authorization for that private channel.
+
+```php
+<?php
+
+use App\Models\User;
+use Illuminate\Support\Facades\Broadcast;
+
+/*
+|--------------------------------------------------------------------------
+| Broadcast Channels
+|--------------------------------------------------------------------------
+|
+| Private channels the admin panel subscribes to. Authorization runs through
+| `/broadcasting/auth` (web middleware, session-based), so the callback below
+| receives the currently signed-in panel user.
+|
+*/
+
+// One private channel per user, matching Filament's default naming
+// (`App.Models.User.{id}`, see DatabaseNotifications::getBroadcastChannel()).
+// The bell listens to `.database-notifications.sent` here, and the desktop
+// toast script listens to `.admin-alert`.
+Broadcast::channel('App.Models.User.{id}', function (User $user, string|int $id): bool {
+  // Channel parameters arrive as strings; compare as integers.
+  return $user->getKey() === (int) $id;
+});
 ```
 
-### 4.11 `resources/views/filament/notifications/browser-alerts-script.blade.php`
+Notes:
 
-The polling + native toast script, rendered once per panel page at
+- Without this file every subscription is rejected with 403: Reverb calls
+  `POST /broadcasting/auth`, which runs this callback through the `web` guard.
+- Channel parameters arrive as **strings**, hence the `(int)` cast; a strict
+  `===` against `$user->getKey()` (int) would always be false and the panel would
+  silently fall back to "websocket connected but nothing arrives".
+- Loaded by `->withBroadcasting(...)` in `bootstrap/app.php` (§5.8).
+
+### 4.12 `resources/views/filament/notifications/browser-alerts-script.blade.php`
+
+The websocket listener + native toast script, rendered once per panel page at
 `PanelsRenderHook::BODY_END`.
 
 ```blade
+@php
+  // Same private channel Filament's bell uses: "App.Models.User.{id}".
+  $alertUser = auth()->user();
+  $alertChannel = $alertUser
+    ? str_replace('\\', '.', $alertUser::class) . '.' . $alertUser->getKey()
+    : null;
+@endphp
+
 {{--
-  Browser (desktop) notifications for admins.
+  Browser (desktop) notifications for admins — event-driven, no polling.
 
-  Rendered at PanelsRenderHook::BODY_END. It polls the panel's own feed endpoint
-  and raises a native Notification for rows that arrived after the page loaded,
-  so a new order or sign-up reaches the admin even when the panel tab is in the
-  background. Filament's bell remains the place to read history.
+  Rendered at PanelsRenderHook::BODY_END. Filament's layout boots `window.Echo`
+  from config('filament.broadcasting.echo') and fires the `EchoLoaded` event, so
+  usually `window.Echo` already exists when this runs.
 
-  The polling half is booted once (window flag) because the panel is an SPA and
-  scripts re-run on navigation; the button half is re-bound every time because
-  navigation replaces the topbar DOM.
+  This script subscribes to the signed-in admin's private channel and listens for
+  `.admin-alert`, the event AdminNotifier broadcasts together with the database
+  notification. There is no timer and no fetch: a toast appears only when a
+  customer actually places an order or registers. The bell beside it refreshes
+  from Filament's own `.database-notifications.sent` broadcast.
+
+  The topbar button (filament/topbar/browser-alerts-button.blade.php) asks for the
+  permission, because browsers only prompt after a user gesture.
 --}}
-@auth
+@if ($alertChannel)
   <script>
     (() => {
-      const feedUrl = @json(route('filament.admin.notifications.feed'));
-      const seenKey = @json('clothes-admin-alert-seen:' . auth()->id());
-      const primedKey = seenKey + ':primed';
-      const pollMs = 15000;
+      const channelName = @json($alertChannel);
 
       const supportsNotifications = 'Notification' in window && window.isSecureContext;
 
       // --- Permission button -------------------------------------------------
-      // Re-bound on every navigation; it disappears once a choice is stored.
+      // Navigation replaces the topbar DOM, so this is re-bound on every page.
       const button = document.querySelector('[data-clothes-alert-permission]');
 
-      if (button && supportsNotifications) {
-        button.hidden = Notification.permission !== 'default';
+      if (button) {
+        button.hidden = !supportsNotifications || Notification.permission !== 'default';
 
         button.addEventListener('click', async () => {
           const permission = await Notification.requestPermission();
@@ -819,112 +919,73 @@ The polling + native toast script, rendered once per panel page at
         });
       }
 
-      // --- Feed polling ------------------------------------------------------
-      if (window.__clothesAdminAlertsBooted) {
-        return;
-      }
-
-      window.__clothesAdminAlertsBooted = true;
-
-      // Ids already shown (or present before this page load), capped so
-      // localStorage never grows without bound.
-      const seen = new Set(JSON.parse(localStorage.getItem(seenKey) || '[]'));
-
-      const remember = (ids) => {
-        ids.forEach((id) => seen.add(id));
-
-        const trimmed = [...seen].slice(-100);
-        seen.clear();
-        trimmed.forEach((id) => seen.add(id));
-        localStorage.setItem(seenKey, JSON.stringify(trimmed));
-      };
-
-      const toast = (item) => {
+      // --- Live alerts -------------------------------------------------------
+      const toast = (payload) => {
         if (!supportsNotifications || Notification.permission !== 'granted') {
           return;
         }
 
-        // The OS replaces a notification carrying the same tag, so repeated
-        // polls never stack duplicates.
-        const native = new Notification(item.title, {
-          body: item.body,
-          tag: item.id,
+        const notification = new Notification(payload.title || '', {
+          body: payload.body || '',
+          // Stable per record: a replayed broadcast replaces the existing toast
+          // instead of stacking a duplicate, while different events stack.
+          tag: [payload.type, payload.meta?.orderId ?? payload.meta?.userId ?? payload.url].join(':'),
         });
 
-        native.onclick = () => {
+        notification.onclick = () => {
           window.focus();
 
-          if (item.url) {
-            window.location.assign(item.url);
+          if (payload.url) {
+            window.location.assign(payload.url);
           }
 
-          native.close();
+          notification.close();
         };
       };
 
-      const poll = async () => {
-        try {
-          const response = await fetch(feedUrl, {
-            headers: {
-              Accept: 'application/json',
-              'X-Requested-With': 'XMLHttpRequest',
-            },
-            credentials: 'same-origin',
-          });
-
-          if (!response.ok) {
-            return;
-          }
-
-          const payload = await response.json();
-          const items = payload.data || [];
-
-          // The first poll only seeds the seen list, so loading the panel does
-          // not replay every unread alert as a popup.
-          if (sessionStorage.getItem(primedKey) === '1') {
-            // Newest first from the API; toast oldest first so they stack in
-            // the order events happened.
-            items
-              .filter((item) => !seen.has(item.id))
-              .reverse()
-              .forEach(toast);
-          }
-
-          remember(items.map((item) => item.id));
-          sessionStorage.setItem(primedKey, '1');
-        } catch (error) {
-          // Offline or a slow request: the next tick retries.
+      // Subscribed once per page load (the panel is an SPA, so this script is
+      // re-executed after every navigation and must not double-subscribe).
+      const subscribe = () => {
+        if (!window.Echo || window.__clothesAdminAlertsSubscribed) {
+          return;
         }
+
+        window.__clothesAdminAlertsSubscribed = true;
+
+        // Leading dot = the custom name set by AdminAlertBroadcast::broadcastAs().
+        window.Echo.private(channelName).listen('.admin-alert', toast);
       };
 
-      poll();
-      setInterval(poll, pollMs);
+      subscribe();
 
-      // Coming back to the tab should not wait for the next tick.
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          poll();
-        }
-      });
+      // Filament dispatches EchoLoaded right after creating window.Echo; keep
+      // the listener for the case where this hook runs first.
+      window.addEventListener('EchoLoaded', subscribe);
     })();
   </script>
-@endauth
+@endif
 ```
 
 Design notes:
 
-- **Secure context required.** `window.isSecureContext` gates everything: Chrome
-  refuses the Notification API on plain `http://` origins other than `localhost`.
-- **SPA-safe.** The panel uses `->spa()`; scripts re-run after navigation, hence
-  the `window.__clothesAdminAlertsBooted` guard for the interval and the
-  rebinding of the button on every run (the topbar DOM is replaced).
-- **No history replay.** `sessionStorage` remembers that the current tab has
-  primed once, so a reload seeds instead of popping every unread row.
-- **Per-user storage.** The localStorage key includes the admin id, so switching
-  accounts does not inherit another admin's seen list.
-- **Bounded memory.** The seen list is trimmed to the last 100 ids.
+- **No timer, no fetch.** The only traffic is the websocket handshake and the
+  broadcast payload itself; an idle panel makes zero requests.
+- **Secure context required for the toast.** `window.isSecureContext` gates the
+  `Notification` API: Chrome refuses it on plain `http://` origins other than
+  `localhost`. (The websocket itself is fine over `ws://`.)
+- **Same channel as the bell.** `App\Models\User.{id}` — one socket, two
+  listeners: Filament's `.database-notifications.sent` and ours `.admin-alert`.
+- **SPA-safe.** The panel uses `->spa()`, so this script re-runs on navigation;
+  `window.__clothesAdminAlertsSubscribed` keeps a single subscription. `Echo`
+  is created once by Filament's layout with `data-navigate-once`, which is why
+  the code also listens for `EchoLoaded` instead of assuming `window.Echo` exists.
+- **No replay on load.** Unlike the old polling version there is nothing to
+  de-duplicate: history lives in the bell, and only events that arrive while the
+  socket is open become toasts.
+- **`@php` block instead of `@auth`.** The channel name is computed once (same
+  naming as `AdminAlertBroadcast`), and a guest never receives the script at all.
 
-### 4.12 `resources/views/filament/topbar/browser-alerts-button.blade.php`
+### 4.13 `resources/views/filament/topbar/browser-alerts-button.blade.php`
 
 The permission trigger, rendered at `PanelsRenderHook::USER_MENU_BEFORE` (right
 beside the language circle and the avatar).
@@ -1004,7 +1065,7 @@ Notes:
   would not exist.
 - Visual language matches the language circle (2rem round, same border/hover/focus).
 
-### 4.13 `database/migrations/2026_12_14_120000_create_notifications_table.php`
+### 4.14 `database/migrations/2026_12_14_120000_create_notifications_table.php`
 
 ```php
 <?php
@@ -1045,7 +1106,7 @@ return new class extends Migration
 };
 ```
 
-### 4.14 `database/migrations/2026_12_14_120100_add_locale_to_users_table.php`
+### 4.15 `database/migrations/2026_12_14_120100_add_locale_to_users_table.php`
 
 ```php
 <?php
@@ -1083,11 +1144,11 @@ return new class extends Migration
 };
 ```
 
-### 4.15 `tests/Feature/AdminNotificationsTest.php`
+### 4.16 `tests/Feature/AdminNotificationsTest.php`
 
 Ten tests pin the whole chain. They run with `QUEUE_CONNECTION=sync`, so the
 queued listeners execute inline and the assertions look at real `notifications`
-rows.
+rows. `BROADCAST_CONNECTION=null` keeps the broadcasts off the network.
 
 ```php
 <?php
@@ -1095,6 +1156,7 @@ rows.
 namespace Tests\Feature;
 
 use App\Contracts\PushNotifier;
+use App\Events\AdminAlertBroadcast;
 use App\Events\CustomerRegistered;
 use App\Events\OrderPlaced;
 use App\Models\Product;
@@ -1106,16 +1168,19 @@ use App\Notifications\AdminAlertNotification;
 use App\Support\AdminAlert;
 use App\Support\Push\NullPushNotifier;
 use Filament\Facades\Filament;
+use Filament\Notifications\Events\DatabaseNotificationsSent;
+use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 /**
- * Admin notifications travel event → listener → notification → bell/feed.
+ * Admin notifications travel event → listener → row + broadcasts → bell/toast.
  *
  * The suite runs with QUEUE_CONNECTION=sync, so the queued listeners execute
  * inline and the assertions can look at the real `notifications` rows instead
- * of a faked bus.
+ * of a faked bus. BROADCAST_CONNECTION=null keeps the websocket pushes offline.
  */
 class AdminNotificationsTest extends TestCase
 {
@@ -1152,19 +1217,22 @@ class AdminNotificationsTest extends TestCase
     // admin locale=ar + English registration → Arabic title
   }
 
-  public function test_the_feed_returns_only_the_signed_in_admins_unread_notifications(): void
+  public function test_a_new_alert_is_pushed_to_the_admins_private_channel(): void
   {
-    // read rows and other admins' rows are excluded; unreadCount is exact
+    // Event::fake([DatabaseNotificationsSent, AdminAlertBroadcast]) →
+    // bell signal once + toast payload on private-App.Models.User.{id},
+    // broadcastAs "admin-alert"
   }
 
-  public function test_the_feed_is_only_reachable_by_admins(): void
+  public function test_an_admin_can_only_subscribe_to_their_own_notification_channel(): void
   {
-    // guest → 401 (JSON), customer → 403
+    // POST /broadcasting/auth: own channel 200 + {auth}, another admin 403
   }
 
-  public function test_the_panel_renders_the_bell_and_the_browser_notification_assets(): void
+  public function test_the_panel_receives_notifications_over_websockets_without_polling(): void
   {
-    // hasDatabaseNotifications() + button marker + feed URL + storage key in HTML
+    // polling interval null + no feed route + EchoFactory/channel/.admin-alert
+    // in the HTML + no setInterval
   }
 
   public function test_switching_the_panel_language_is_saved_on_the_admin(): void
@@ -1220,8 +1288,8 @@ Announces the order **after** the transaction, never inside it:
 
 ```php
       // Desktop notifications: the button asks for the browser permission (a
-      // gesture is required), the script at BODY_END polls the feed and raises
-      // native notifications for new alerts. The bell itself is Filament's.
+      // gesture is required); the script at BODY_END listens on the admin's
+      // private websocket channel and raises the OS toast when an alert arrives.
       ->renderHook(
         PanelsRenderHook::USER_MENU_BEFORE,
         fn () => view('filament.topbar.browser-alerts-button'),
@@ -1230,23 +1298,25 @@ Announces the order **after** the transaction, never inside it:
         PanelsRenderHook::BODY_END,
         fn () => view('filament.notifications.browser-alerts-script'),
       )
-      // Database notifications power the topbar bell; polling keeps the badge
-      // current without websockets.
+      // Database notifications power the topbar bell. No polling interval: the
+      // bell refreshes from the `.database-notifications.sent` broadcast that
+      // AdminNotifier dispatches, so the panel is silent until something
+      // actually happens.
       ->databaseNotifications()
-      ->databaseNotificationsPollingInterval('15s')
+      ->databaseNotificationsPollingInterval(null)
       ->authenticatedRoutes(function (): void {
         Route::post('/language/{locale}', SwitchPanelLocaleController::class)
           ->name('language');
-
-        // The browser-notification script reads this; scoped to the signed-in
-        // admin and unpublished outside the panel.
-        Route::get('/notifications/feed', AdminNotificationsFeedController::class)
-          ->name('notifications.feed');
       })
 ```
 
 Resulting topbar order: global search → bell (Filament) → language circle →
 desktop icon → avatar.
+
+`databaseNotificationsPollingInterval(null)` is the whole "stop polling" switch:
+Filament's component only renders `wire:poll.{interval}` when an interval is set,
+so the bell renders once and then waits for the broadcast (the HTML contains no
+`wire:poll` attribute at all).
 
 ### 5.4 `app/Providers/AppServiceProvider.php`
 
@@ -1336,6 +1406,11 @@ Event discovery is opt-in in Laravel 11:
   // Discover listeners in app/Listeners (order placed, customer registered):
   // Laravel 11 only scans that directory when event discovery is enabled.
   ->withEvents()
+  // WebSockets for the admin panel (Reverb): registers POST /broadcasting/auth
+  // behind the web/session middleware and loads the channel authorizations.
+  // Without it every private-channel subscription is rejected with 403 and the
+  // panel silently stays on polling.
+  ->withBroadcasting(__DIR__ . '/../routes/channels.php')
 ```
 
 ### 5.9 `lang/en/admin.php` and `lang/ar/admin.php`
@@ -1375,31 +1450,54 @@ Event discovery is opt-in in Laravel 11:
 
 ## 6. Operations
 
-### 6.1 Queue worker
+### 6.1 Two daemons
 
-Both listeners are queued (`QUEUE_CONNECTION=database`), so **nothing appears
-until a worker runs**:
+There is no timer anywhere, but two long-running processes are required:
 
 ```bash
-php artisan queue:work
+php artisan queue:work    # runs the listeners + the broadcast jobs
+php artisan reverb:start  # the websocket server (0.0.0.0:8080)
 ```
 
-Without it, events fire and jobs land in the `jobs` table, but no
-`notifications` row is written. In tests `QUEUE_CONNECTION=sync` runs them
-inline.
+- `queue:work` writes the `notifications` row and hands the two
+  `BroadcastEvent` jobs to Reverb.
+- `reverb:start` keeps the socket open and pushes to each admin's private
+  channel.
 
-### 6.2 Polling intervals
+Without the worker, jobs pile up in `jobs` and nothing is written. Without
+Reverb, the rows still land (bell updates on the next page render) and the
+broadcast jobs fail/retry, so no alert is lost. In tests `QUEUE_CONNECTION=sync`
+runs everything inline and `BROADCAST_CONNECTION=null` discards the pushes.
 
-| What | Interval | Where |
-| --- | --- | --- |
-| Filament bell badge/modal | 15 s | `databaseNotificationsPollingInterval('15s')` |
-| Browser feed | 15 s | `pollMs` in the Blade script |
+In production both belong in supervisor (or `php artisan reverb:start` behind
+your process manager); for a quick local run, two terminals are enough.
 
-Both are polling, not websockets. When Echo/Reverb is configured later,
-`sendToDatabase($admin, isEventDispatched: true)` makes the bell fetch
-immediately.
+### 6.2 Latency
 
-### 6.3 Browser permission
+| Hop | Time |
+| --- | --- |
+| order/registration → notification row + broadcasts | one queue job (ms) |
+| broadcast → bell badge / OS toast | websocket push (ms) |
+| page loads, idle panels | **no requests at all** |
+
+Reverb's ping keeps the connection alive (`ping_interval`), which is the only
+periodic frame — an empty websocket ping, not an application request.
+
+### 6.3 Configuration
+
+| Key | Purpose |
+| --- | --- |
+| `BROADCAST_CONNECTION=reverb` | makes `ShouldBroadcast` events go to Reverb |
+| `REVERB_APP_ID` / `REVERB_APP_KEY` / `REVERB_APP_SECRET` | app credentials shared with the client |
+| `REVERB_HOST` / `REVERB_PORT` / `REVERB_SCHEME` | the address the **browser** dials (`api.clothes.test:8080`, `http`) |
+| `config/filament.php` → `broadcasting.echo` | Filament's `window.Echo` bootstrap (broadcaster, key, wsHost/Port, auth endpoint) |
+| `routes/channels.php` | private-channel authorization (`POST /broadcasting/auth`) |
+
+The browser connects to `ws://api.clothes.test:8080`; if the panel is served over
+HTTPS, switch `REVERB_SCHEME=https` and put Reverb behind TLS, otherwise the
+browser blocks the socket as mixed content.
+
+### 6.4 Browser permission
 
 - The desktop icon appears while `Notification.permission === 'default'`.
 - After Allow/Block it disappears; to change the choice the admin uses the
@@ -1407,13 +1505,13 @@ immediately.
 - Requires a **secure context**: `https://…` or `http://localhost`. On a plain
   `http://custom-domain` the button never appears because the API is unavailable.
 
-### 6.4 Read state
+### 6.5 Read state
 
 - Each admin has their own rows, so read state is personal.
 - The bell's **Mark all as read** and the per-row **View** action (which calls
   `markAsRead()`) both work.
-- The feed only returns unread rows, so a read alert never produces another
-  toast.
+- Read state affects the bell only; the toast already fired when the event
+  happened and is not re-raised.
 
 ---
 
@@ -1428,8 +1526,8 @@ immediately.
 5. Dispatch the event from the place where the fact happens (controller, job,
    scheduled command), after any transaction commits.
 
-No change is needed in the notification class, the feed, the script, the panel
-provider or the migrations.
+No change is needed in the notification class, the broadcast event, the script,
+the panel provider or the migrations.
 
 ---
 
@@ -1451,8 +1549,9 @@ The seam exists; the work is:
 5. **Keys** — VAPID keys in `.env` (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
    `VAPID_SUBJECT`); this requires touching `.env.example` (ask first).
 
-Push is the only channel that works when the panel tab is closed; the current
-browser notifications only fire while a panel page is open.
+Push is the only channel that works when the panel tab is closed; the websocket
+toast needs an open tab (a background tab still receives it as long as the
+browser keeps the socket alive).
 
 ---
 
@@ -1465,7 +1564,9 @@ browser notifications only fire while a panel page is open.
 | Notification per admin (not a broadcast row) | read state is personal, Filament-compatible | N inserts per event (N = admins) |
 | Filament message stored via `getDatabaseMessage()` | bell rows are clickable and correctly formatted | payload is Filament-shaped; other clients read `toArray()` |
 | `users.locale` column | queued workers have no session | one column, written on language switch |
-| Polling instead of websockets | no Reverb/Pusher infrastructure | up to 15 s latency |
+| Websocket (Reverb) instead of polling | zero idle traffic, instant delivery, MIT/self-hosted | two daemons to run (queue + reverb) |
+| Two broadcasts per alert | the bell signal has no payload; the toast needs text | two tiny jobs per admin per event |
+| `ShouldBroadcast` (queued) not `...Now` | a websocket outage retries only the broadcast, never the insert | delivery waits for the worker |
 | Browser notifications only while open | that is what the Notification API allows without a service worker | push is the follow-up |
 | No push implementation yet | not needed now, but shape is ready | dead code (`NullPushNotifier`) until then |
 
@@ -1490,13 +1591,16 @@ app/
     AdminNotifier.php                         ← per-admin fan-out + locale
     Push/
       NullPushNotifier.php                    ← placeholder driver
-  Http/Controllers/Admin/
-    AdminNotificationsFeedController.php      ← JSON for the browser script
 database/migrations/
   2026_12_14_120000_create_notifications_table.php
   2026_12_14_120100_add_locale_to_users_table.php
+routes/
+  channels.php                                ← private channel authorization
+config/
+  filament.php                                ← Filament's Echo bootstrap
+  reverb.php                                  ← Reverb server config
 resources/views/filament/
-  notifications/browser-alerts-script.blade.php   ← polling + native toasts
+  notifications/browser-alerts-script.blade.php   ← websocket + native toasts
   topbar/browser-alerts-button.blade.php          ← permission trigger
 tests/Feature/
   AdminNotificationsTest.php                  ← 10 tests
@@ -1504,7 +1608,8 @@ tests/Feature/
 
 Modified: `AuthController`, `OrderController`, `AdminPanelProvider`,
 `AppServiceProvider`, `User`, `SetPanelLocale`, `SwitchPanelLocaleController`,
-`bootstrap/app.php`, `lang/{en,ar}/admin.php`.
+`bootstrap/app.php`, `lang/{en,ar}/admin.php`, `phpunit.xml`, `composer.json`
+(`laravel/reverb`), `.env` (Reverb keys).
 
-Current status: **116 tests passing (593 assertions)**; both migrations applied;
-a queue worker is required for live delivery.
+Current status: **121 tests passing (624 assertions)**; both migrations applied;
+`queue:work` + `reverb:start` are required for live delivery.

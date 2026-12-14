@@ -9,7 +9,7 @@ use Illuminate\Notifications\Notification;
  * Delivers an AdminAlert to one admin.
  *
  * `via()` is the single place that grows when a channel is added: today the
- * database (Filament bell + browser feed); later `PushChannel` alongside it,
+ * database (Filament bell); later `PushChannel` alongside it,
  * served by `toWebPush()`. The class deliberately does not implement
  * `ShouldQueue`: the listeners are already queued, so sending now inside the
  * worker keeps this to one job per event instead of one per recipient.
@@ -31,8 +31,8 @@ class AdminAlertNotification extends Notification
   }
 
   /**
-   * Stored payload: Filament's own message array plus the feed-only keys the
-   * bell ignores (type/url/meta) so the browser script can deep-link.
+   * Stored payload: Filament's own message array plus the extra keys the bell
+   * ignores (type/url/meta) so other clients can deep-link.
    *
    * @return array<string, mixed>
    */

@@ -1,31 +1,40 @@
+@php
+  // Same private channel Filament's bell uses: "App.Models.User.{id}".
+  $alertUser = auth()->user();
+  $alertChannel = $alertUser
+    ? str_replace('\\', '.', $alertUser::class) . '.' . $alertUser->getKey()
+    : null;
+@endphp
+
 {{--
-  Browser (desktop) notifications for admins.
+  Browser (desktop) notifications for admins — event-driven, no polling.
 
-  Rendered at PanelsRenderHook::BODY_END. It polls the panel's own feed endpoint
-  and raises a native Notification for rows that arrived after the page loaded,
-  so a new order or sign-up reaches the admin even when the panel tab is in the
-  background. Filament's bell remains the place to read history.
+  Rendered at PanelsRenderHook::BODY_END. Filament's layout boots `window.Echo`
+  from config('filament.broadcasting.echo') and fires the `EchoLoaded` event, so
+  usually `window.Echo` already exists when this runs.
 
-  The polling half is booted once (window flag) because the panel is an SPA and
-  scripts re-run on navigation; the button half is re-bound every time because
-  navigation replaces the topbar DOM.
+  This script subscribes to the signed-in admin's private channel and listens for
+  `.admin-alert`, the event AdminNotifier broadcasts together with the database
+  notification. There is no timer and no fetch: a toast appears only when a
+  customer actually places an order or registers. The bell beside it refreshes
+  from Filament's own `.database-notifications.sent` broadcast.
+
+  The topbar button (filament/topbar/browser-alerts-button.blade.php) asks for the
+  permission, because browsers only prompt after a user gesture.
 --}}
-@auth
+@if ($alertChannel)
   <script>
     (() => {
-      const feedUrl = @json(route('filament.admin.notifications.feed'));
-      const seenKey = @json('clothes-admin-alert-seen:' . auth()->id());
-      const primedKey = seenKey + ':primed';
-      const pollMs = 15000;
+      const channelName = @json($alertChannel);
 
       const supportsNotifications = 'Notification' in window && window.isSecureContext;
 
       // --- Permission button -------------------------------------------------
-      // Re-bound on every navigation; it disappears once a choice is stored.
+      // Navigation replaces the topbar DOM, so this is re-bound on every page.
       const button = document.querySelector('[data-clothes-alert-permission]');
 
-      if (button && supportsNotifications) {
-        button.hidden = Notification.permission !== 'default';
+      if (button) {
+        button.hidden = !supportsNotifications || Notification.permission !== 'default';
 
         button.addEventListener('click', async () => {
           const permission = await Notification.requestPermission();
@@ -40,93 +49,48 @@
         });
       }
 
-      // --- Feed polling ------------------------------------------------------
-      if (window.__clothesAdminAlertsBooted) {
-        return;
-      }
-
-      window.__clothesAdminAlertsBooted = true;
-
-      // Ids already shown (or present before this page load), capped so
-      // localStorage never grows without bound.
-      const seen = new Set(JSON.parse(localStorage.getItem(seenKey) || '[]'));
-
-      const remember = (ids) => {
-        ids.forEach((id) => seen.add(id));
-
-        const trimmed = [...seen].slice(-100);
-        seen.clear();
-        trimmed.forEach((id) => seen.add(id));
-        localStorage.setItem(seenKey, JSON.stringify(trimmed));
-      };
-
-      const toast = (item) => {
+      // --- Live alerts -------------------------------------------------------
+      const toast = (payload) => {
         if (!supportsNotifications || Notification.permission !== 'granted') {
           return;
         }
 
-        // The OS replaces a notification carrying the same tag, so repeated
-        // polls never stack duplicates.
-        const native = new Notification(item.title, {
-          body: item.body,
-          tag: item.id,
+        const notification = new Notification(payload.title || '', {
+          body: payload.body || '',
+          // Stable per record: a replayed broadcast replaces the existing toast
+          // instead of stacking a duplicate, while different events stack.
+          tag: [payload.type, payload.meta?.orderId ?? payload.meta?.userId ?? payload.url].join(':'),
         });
 
-        native.onclick = () => {
+        notification.onclick = () => {
           window.focus();
 
-          if (item.url) {
-            window.location.assign(item.url);
+          if (payload.url) {
+            window.location.assign(payload.url);
           }
 
-          native.close();
+          notification.close();
         };
       };
 
-      const poll = async () => {
-        try {
-          const response = await fetch(feedUrl, {
-            headers: {
-              Accept: 'application/json',
-              'X-Requested-With': 'XMLHttpRequest',
-            },
-            credentials: 'same-origin',
-          });
-
-          if (!response.ok) {
-            return;
-          }
-
-          const payload = await response.json();
-          const items = payload.data || [];
-
-          // The first poll only seeds the seen list, so loading the panel does
-          // not replay every unread alert as a popup.
-          if (sessionStorage.getItem(primedKey) === '1') {
-            // Newest first from the API; toast oldest first so they stack in
-            // the order events happened.
-            items
-              .filter((item) => !seen.has(item.id))
-              .reverse()
-              .forEach(toast);
-          }
-
-          remember(items.map((item) => item.id));
-          sessionStorage.setItem(primedKey, '1');
-        } catch (error) {
-          // Offline or a slow request: the next tick retries.
+      // Subscribed once per page load (the panel is an SPA, so this script is
+      // re-executed after every navigation and must not double-subscribe).
+      const subscribe = () => {
+        if (!window.Echo || window.__clothesAdminAlertsSubscribed) {
+          return;
         }
+
+        window.__clothesAdminAlertsSubscribed = true;
+
+        // Leading dot = the custom name set by AdminAlertBroadcast::broadcastAs().
+        window.Echo.private(channelName).listen('.admin-alert', toast);
       };
 
-      poll();
-      setInterval(poll, pollMs);
+      subscribe();
 
-      // Coming back to the tab should not wait for the next tick.
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          poll();
-        }
-      });
+      // Filament dispatches EchoLoaded right after creating window.Echo; keep
+      // the listener for the case where this hook runs first.
+      window.addEventListener('EchoLoaded', subscribe);
     })();
   </script>
-@endauth
+@endif

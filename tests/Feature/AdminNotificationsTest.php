@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Contracts\PushNotifier;
+use App\Events\AdminAlertBroadcast;
 use App\Events\CustomerRegistered;
 use App\Events\OrderPlaced;
 use App\Models\Product;
@@ -14,8 +15,11 @@ use App\Notifications\AdminAlertNotification;
 use App\Support\AdminAlert;
 use App\Support\Push\NullPushNotifier;
 use Filament\Facades\Filament;
+use Filament\Notifications\Events\DatabaseNotificationsSent;
+use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 /**
@@ -191,70 +195,98 @@ class AdminNotificationsTest extends TestCase
     $this->assertStringContainsString('sara@gmail.com', $data['body']);
   }
 
-  public function test_the_feed_returns_only_the_signed_in_admins_unread_notifications(): void
+  public function test_a_new_alert_is_pushed_to_the_admins_private_channel(): void
   {
     $admin = $this->admin();
-    $otherAdmin = $this->admin(['email' => 'second-admin@example.com']);
     $customer = $this->customer();
 
-    $admin->notifyNow(new AdminAlertNotification(AdminAlert::forCustomer($customer)));
-    $otherAdmin->notifyNow(new AdminAlertNotification(AdminAlert::forCustomer($customer)));
+    // The listeners still run (only the two broadcast events are recorded), so
+    // this asserts the delivery layer the panel actually listens to.
+    Event::fake([DatabaseNotificationsSent::class, AdminAlertBroadcast::class]);
 
-    // A read row must not produce another desktop toast.
-    $read = $admin->notifications()->firstOrFail();
-    $read->markAsRead();
+    CustomerRegistered::dispatch($customer);
 
-    $admin->notifyNow(new AdminAlertNotification(
-      new AdminAlert(
-        type: AdminAlert::TYPE_ORDER,
-        title: 'New order ORD-2026-000001',
-        body: 'Sara placed an order for L.E 89.98 (2 items).',
-        status: AdminAlert::STATUS_SUCCESS,
-        url: '/admin/orders/1',
-      ),
-    ));
+    // Filament's own signal: the bell re-renders instead of polling.
+    Event::assertDispatchedTimes(DatabaseNotificationsSent::class, 1);
 
-    $response = $this->actingAs($admin)
-      ->getJson(route('filament.admin.notifications.feed'))
-      ->assertOk()
-      ->assertJsonPath('unreadCount', 1)
-      ->assertJsonCount(1, 'data')
-      ->assertJsonPath('data.0.type', AdminAlert::TYPE_ORDER)
-      ->assertJsonPath('data.0.url', '/admin/orders/1');
-
-    $this->assertNotEmpty($response->json('data.0.id'));
-    // The other admin's copy is untouched.
-    $this->assertSame(1, $otherAdmin->notifications()->count());
+    Event::assertDispatched(AdminAlertBroadcast::class, function (AdminAlertBroadcast $event) use ($admin, $customer): bool {
+      return $event->user->is($admin)
+        // Private channel of that admin, the same one the bell subscribes to.
+        && $event->broadcastOn()[0]->name === 'private-App.Models.User.' . $admin->getKey()
+        && $event->broadcastAs() === 'admin-alert'
+        && $event->broadcastWith()['type'] === AdminAlert::TYPE_CUSTOMER
+        && $event->broadcastWith()['title'] !== ''
+        // The payload names the customer, not the recipient admin.
+        && str_contains($event->broadcastWith()['body'], $customer->name);
+    });
   }
 
-  public function test_the_feed_is_only_reachable_by_admins(): void
+  public function test_an_admin_can_only_subscribe_to_their_own_notification_channel(): void
   {
-    // Panel routes answer JSON to an unauthenticated XHR instead of redirecting.
-    $this->getJson(route('filament.admin.notifications.feed'))
-      ->assertUnauthorized();
+    // The suite runs with the null broadcaster (no sockets), which does not
+    // authorize channels. Re-resolve the Reverb driver — it signs the
+    // subscription locally, no server involved — and register the channel file
+    // on it, exactly as the boot-time withBroadcasting() hook does.
+    config(['broadcasting.default' => 'reverb']);
+    app(BroadcastManager::class)->purge();
+    require base_path('routes/channels.php');
 
-    $customer = $this->customer();
+    $admin = $this->admin();
+    $otherAdmin = $this->admin(['email' => 'second-admin@example.com']);
 
-    $this->actingAs($customer)
-      ->getJson(route('filament.admin.notifications.feed'))
+    $this->actingAs($admin)
+      ->postJson('/broadcasting/auth', [
+        'socket_id' => '1234.5678',
+        'channel_name' => 'private-App.Models.User.' . $admin->getKey(),
+      ])
+      ->assertOk()
+      ->assertJsonStructure(['auth']);
+
+    $this->actingAs($admin)
+      ->postJson('/broadcasting/auth', [
+        'socket_id' => '1234.5678',
+        'channel_name' => 'private-App.Models.User.' . $otherAdmin->getKey(),
+      ])
       ->assertForbidden();
   }
 
-  public function test_the_panel_renders_the_bell_and_the_browser_notification_assets(): void
+  public function test_the_panel_receives_notifications_over_websockets_without_polling(): void
   {
-    $this->actingAs($this->admin());
+    $admin = $this->admin();
+
+    $this->actingAs($admin);
 
     $panel = Filament::getPanel('admin');
 
     $this->assertTrue($panel->hasDatabaseNotifications());
 
+    // No timer on the bell: it waits for the broadcast.
+    $this->assertNull($panel->getDatabaseNotificationsPollingInterval());
+
+    // The polling endpoint is gone with the timers.
+    $this->assertFalse(Route::has('filament.admin.notifications.feed'));
+
     $this->get('/admin')
       ->assertOk()
       // Permission button (hidden until the browser reports "default") ...
       ->assertSee('data-clothes-alert-permission', false)
-      // ... and the script's polling target (`@json` escapes the slashes).
-      ->assertSee(json_encode(route('filament.admin.notifications.feed')), false)
-      ->assertSee('clothes-admin-alert-seen', false);
+      // ... Echo booted from config('filament.broadcasting.echo') ...
+      ->assertSee('EchoFactory', false)
+      // ... subscribed to this admin's private channel ...
+      ->assertSee(json_encode('App.Models.User.' . $admin->getKey()), false)
+      ->assertSee('.admin-alert', false)
+      // ... and nothing on a timer. `wire:poll` is the attribute Filament would
+      // render if any interval were set, so its absence is the actual guard.
+      ->assertDontSee('wire:poll', false)
+      ->assertDontSee('setInterval', false);
+
+    // The rest of the panel must be timer-free too (tables, filters, widgets).
+    foreach (['/admin/orders', '/admin/products', '/admin/categories'] as $page) {
+      $this->get($page)
+        ->assertOk()
+        ->assertDontSee('wire:poll', false)
+        ->assertDontSee('setInterval', false);
+    }
   }
 
   public function test_switching_the_panel_language_is_saved_on_the_admin(): void

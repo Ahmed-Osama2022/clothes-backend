@@ -20,6 +20,11 @@ return Application::configure(basePath: dirname(__DIR__))
   // Discover listeners in app/Listeners (order placed, customer registered):
   // Laravel 11 only scans that directory when event discovery is enabled.
   ->withEvents()
+  // WebSockets for the admin panel (Reverb): registers POST /broadcasting/auth
+  // behind the web/session middleware and loads the channel authorizations.
+  // Without it every private-channel subscription is rejected with 403 and the
+  // panel silently stays on polling.
+  ->withBroadcasting(__DIR__ . '/../routes/channels.php')
   ->withMiddleware(function (Middleware $middleware) {
     // API-only backend: there is no login page. Without this, the default
     // callback calls route('login') and an unauthenticated request fails

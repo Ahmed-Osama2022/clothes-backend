@@ -14,7 +14,7 @@ use Filament\Notifications\Notification as FilamentNotification;
  * One admin-facing alert, independent of the channel that delivers it.
  *
  * Every listener builds one of these, and each channel renders from it:
- * the database bell (`toFilament()`), the browser feed (`toArray()`) and, when
+ * the database bell (`toFilament()`), the websocket toast (`toArray()`) and, when
  * web push ships, `toWebPush()`. Keeping the payload in one object means a new
  * channel never touches the events, the listeners or the controllers.
  */
@@ -129,7 +129,7 @@ final class AdminAlert
   }
 
   /**
-   * The shape the browser-notification feed and future channels read.
+   * The shape the websocket payload and future channels read.
    *
    * @return array<string, mixed>
    */

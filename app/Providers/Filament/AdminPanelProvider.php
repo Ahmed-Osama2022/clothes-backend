@@ -2,7 +2,6 @@
 
 namespace App\Providers\Filament;
 
-use App\Http\Controllers\Admin\AdminNotificationsFeedController;
 use App\Http\Controllers\Admin\SwitchPanelLocaleController;
 use App\Http\Middleware\SetPanelLocale;
 use Filament\Http\Middleware\Authenticate;
@@ -66,8 +65,8 @@ class AdminPanelProvider extends PanelProvider
         fn () => view('filament.topbar.language-switcher'),
       )
       // Desktop notifications: the button asks for the browser permission (a
-      // gesture is required), the script at BODY_END polls the feed and raises
-      // native notifications for new alerts. The bell itself is Filament's.
+      // gesture is required); the script at BODY_END listens on the admin's
+      // private websocket channel and raises the OS toast when an alert arrives.
       ->renderHook(
         PanelsRenderHook::USER_MENU_BEFORE,
         fn () => view('filament.topbar.browser-alerts-button'),
@@ -76,18 +75,15 @@ class AdminPanelProvider extends PanelProvider
         PanelsRenderHook::BODY_END,
         fn () => view('filament.notifications.browser-alerts-script'),
       )
-      // Database notifications power the topbar bell; polling keeps the badge
-      // current without websockets.
+      // Database notifications power the topbar bell. No polling interval: the
+      // bell refreshes from the `.database-notifications.sent` broadcast that
+      // AdminNotifier dispatches, so the panel is silent until something
+      // actually happens.
       ->databaseNotifications()
-      ->databaseNotificationsPollingInterval('15s')
+      ->databaseNotificationsPollingInterval(null)
       ->authenticatedRoutes(function (): void {
         Route::post('/language/{locale}', SwitchPanelLocaleController::class)
           ->name('language');
-
-        // The browser-notification script reads this; scoped to the signed-in
-        // admin and unpublished outside the panel.
-        Route::get('/notifications/feed', AdminNotificationsFeedController::class)
-          ->name('notifications.feed');
       })
       ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
       ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
