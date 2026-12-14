@@ -458,7 +458,8 @@ return [
         . 'manage every order. Orders are '
         . 'financial records: the number, the money breakdown, the delivery label/fee and every line snapshot are '
         . 'frozen at checkout and never change when catalog or shipping data is edited — including the line '
-        . 'photo (`image`), so deleting a product never leaves a receipt without its picture.',
+        . 'photo (`image`), which is the picture of the colour that was ordered (the variant gallery, falling '
+        . 'back to the product gallery), so deleting a product never leaves a receipt without its picture.',
       'endpoints' => [
         [
           'method' => 'GET',

@@ -204,9 +204,10 @@ real OS notifications.
    is guarded and falls back to the toast, so nothing breaks.
 
 Related backend detail used by the same screens: an order line carries the photo
-snapshotted at checkout (`order_items.image_url` → `OrderItemResource.image`), so
-a receipt — and therefore the notification's target page — still shows the
-picture after the product is deleted.
+snapshotted at checkout (`order_items.image_url` → `OrderItemResource.image`) —
+the picture of the colour that was ordered (the variant's own gallery, falling
+back to the product gallery). A receipt, and therefore the notification's target
+page, still shows the right picture after the product is deleted.
 
 ---
 

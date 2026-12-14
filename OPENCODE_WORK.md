@@ -1158,16 +1158,20 @@ detail page on top of it and made the status push raise a real OS notification.
 - `OrderItem`: `image_url` added to `$fillable`; `imageUrl` accessor resolves the
   raw value exactly like `Image::imageUrl` (absolute URL passes through, a
   public-disk path becomes `Storage::disk('public')->url(...)`).
-- `OrderController::store()`: eager-loads `product.images` **once** for the whole
-  checkout and stores `getRawOriginal('image_url')` on each line (raw value, the
-  accessor resolves it on read).
+- `OrderController::store()`: eager-loads the variant gallery **and**
+  `product.images` once for the whole checkout and stores
+  `getRawOriginal('image_url')` of the ordered **variant's** first photo (falling
+  back to the product gallery — that is where the catalog keeps a color's
+  photos), so a navy tee never comes back with the white picture.
 - `OrderItemResource`: new `image` field (null when the product had no photo).
-- Tests (`OrderEndpointTest`): checkout snapshots the primary photo (`sort_order`
-  wins over insertion order) and the receipt keeps its photo after
-  `$product->delete()` (product relation null, name/qty/image intact).
-  Full suite: **137 passed / 680 assertions**.
+- Tests (`OrderEndpointTest`): checkout snapshots the ordered color's photo
+  (variant gallery beats the product gallery), falls back to the product photo
+  when the variant has none (`sort_order` wins over insertion order) and the
+  receipt keeps its photo after `$product->delete()` (product relation null,
+  name/qty/image intact). Full suite: **138 passed / 682 assertions**.
 - `docs/api/v1.php`: `image` added to every order-item example (5 samples), the
-  group description says the frozen receipt now includes the photo.
+  group description says the frozen receipt now includes the photo of the
+  ordered color.
 - `Notifications.md`: new §2.5 (storefront browser notifications), §8 updated
   (open-tab `Notification` path vs. the closed-tab web push roadmap).
 
@@ -1187,6 +1191,12 @@ detail page on top of it and made the status push raise a real OS notification.
   `cancelled` side notice, skeleton / outage (`ErrorState` + auto-retry) /
   not-found states. One `GET /orders/{id}` per visit, skipped when the list
   already holds the order in the same language.
+- `src/stores/cart.js` (bug fix): a cart line used to store `product.image` — the
+  product's first photo — so the picked color never followed the line into the
+  cart, checkout or receipt. Lines now resolve `colorImageOf(product, variant)`
+  (variant `colorKey` -> `product.colorGroups[].images[0]`, product photo as
+  fallback), keep `colorKey` for later re-resolution, and `syncProduct()`
+  upgrades lines saved before the fix.
 - `src/api/orders.js`: `fetchOrder(id)`; `src/stores/orders.js`: `current*` state,
   `loadOrder()` / `retryOrder()`, `applyStatusChange()` now patches the open
   receipt as well and delegates the OS notification, toast only when the tab is

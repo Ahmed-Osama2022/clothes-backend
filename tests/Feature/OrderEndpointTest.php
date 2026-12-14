@@ -422,6 +422,34 @@ class OrderEndpointTest extends TestCase
       ->assertJsonPath('data.items.0.image', 'https://example.test/first.jpg');
   }
 
+  public function test_checkout_snapshots_the_ordered_colors_photo(): void
+  {
+    // Photos live on the variant rows (that is exactly how the colors endpoint
+    // groups them: one gallery per color). The receipt must therefore follow the
+    // ordered color, not the product's first photo — picking navy must not save
+    // the white picture.
+    $variant = $this->variant(['quantity' => 5, 'color_en' => 'Navy']);
+    $product = $variant->product;
+
+    Image::factory()->for($product, 'imageable')->create([
+      'image_url' => 'https://example.test/product-white.jpg',
+      'sort_order' => 0,
+    ]);
+    Image::factory()->for($variant, 'imageable')->create([
+      'image_url' => 'https://example.test/variant-navy.jpg',
+      'sort_order' => 0,
+    ]);
+
+    $this->actingAs($this->userWithRole('customer'), 'sanctum')
+      ->postJson('/api/v1/orders', [
+        'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+        'shipping_zone_id' => $this->zone()->id,
+      ])
+      ->assertCreated()
+      // Variant gallery wins over the product gallery.
+      ->assertJsonPath('data.items.0.image', 'https://example.test/variant-navy.jpg');
+  }
+
   public function test_the_receipt_keeps_its_photo_after_the_product_is_deleted(): void
   {
     // A line is a receipt: deleting the catalog row (panel "delete product")

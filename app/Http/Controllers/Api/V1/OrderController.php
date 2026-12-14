@@ -88,10 +88,12 @@ class OrderController extends Controller
       }
 
       $variants = ProductVariant::query()
-        // `product.images` is eager-loaded once for the whole checkout (not per
-        // line): the primary photo is snapshotted on each order line so the
-        // receipt still renders after the product/gallery is deleted.
-        ->with(['product.images'])
+        // Both galleries are eager-loaded ONCE for the whole checkout (never per
+        // line): the ordered variant's own photo is the primary choice (a navy
+        // tee must not come back with the white photo), the product gallery is
+        // the fallback for variants that carry no photos. Snapshotting keeps the
+        // receipt rendering after the product/gallery is deleted.
+        ->with(['images', 'product.images'])
         ->whereIn('id', array_column($lines, 'product_variant_id'))
         ->get()
         ->keyBy('id');
@@ -136,7 +138,13 @@ class OrderController extends Controller
           ]))) ?: null,
           'sku' => $variant->sku,
           // Raw value (URL or public-disk path); OrderItem resolves it on read.
-          'image_url' => $variant->product->images->first()?->getRawOriginal('image_url'),
+          // The variant's own gallery comes first — it is where the catalog keeps
+          // a color's photos (see ProductColorsResource) — then the product
+          // gallery, so a shopper who picked navy never gets the white photo.
+          'image_url' => $variant->images
+            ->sortBy([['sort_order', 'asc'], ['id', 'asc']])
+            ->first()?->getRawOriginal('image_url')
+            ?? $variant->product->images->first()?->getRawOriginal('image_url'),
           'product_variant_id' => $variant->id,
           'quantity' => $quantity,
           'unit_price' => $unitPrice,
