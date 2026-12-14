@@ -1225,3 +1225,23 @@ detail page on top of it and made the status push raise a real OS notification.
 - Closed-tab notifications need a service worker + VAPID web push (§8 of
   `Notifications.md`); the storefront path only needs an open tab.
 - Nothing committed in either repo.
+
+## Session 22 — Quick status change on the order page
+
+The list already had a one-click status menu, but opening an order and moving it
+still sent the admin to `/admin/orders/{id}/edit`, a page that only exposes that
+single field. The same menu now lives in the view page's header.
+
+- `OrderStatusActions`: extracted the entries into a private `menu()` and kept
+  two placements on top of it — `group()` (icon button for list rows, unchanged)
+  and `header()` (labelled "Change status" button for the page header). Same
+  statuses, same colour/icon mapping, same `Gate::allows('update', …)` rule, same
+  disabled-current-status behaviour, same success notification: the two surfaces
+  cannot drift, and the write stays one model `update()` so `OrderObserver` fires
+  and the customer gets the websocket push.
+- `ViewOrder::getHeaderActions()`: `OrderStatusActions::header()` next to
+  `EditAction`. Moving `pending → shipped` is now one click on the page the admin
+  is already reading; the edit page stays for whoever wants it.
+- Tests (`AdminOrderStatusTest`): the status changes from `ViewOrder`, the header
+  menu mirrors the list rules (every status present, current one disabled) and
+  the labelled trigger renders. Full suite: **140 passed / 696 assertions**.

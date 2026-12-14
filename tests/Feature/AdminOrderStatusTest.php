@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\Orders\Pages\ListOrders;
+use App\Filament\Resources\Orders\Pages\ViewOrder;
 use App\Models\Order;
 use App\Models\Role;
 use App\Models\User;
@@ -63,6 +64,40 @@ class AdminOrderStatusTest extends TestCase
 
     foreach (Order::STATUSES as $status) {
       $table->assertTableActionExists('set_' . $status, record: $order);
+    }
+  }
+
+  public function test_admin_can_change_the_status_from_the_order_view_page(): void
+  {
+    $this->actingAs($this->admin());
+
+    $order = Order::factory()->create(['status' => 'pending']);
+
+    // The whole point: one click on the page the admin is reading, no trip to
+    // /admin/orders/{id}/edit (which only exposes this single field).
+    Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+      // The dropdown is labelled, not a bare icon: it has to be findable next
+      // to "Edit" on a page the admin opens with a different intent.
+      ->assertSee(__('admin.buttons.change_status'))
+      ->callAction('set_shipped')
+      ->assertHasNoActionErrors();
+
+    $this->assertSame('shipped', $order->refresh()->status);
+  }
+
+  public function test_the_view_page_menu_mirrors_the_list_rules(): void
+  {
+    $this->actingAs($this->admin());
+
+    $order = Order::factory()->create(['status' => 'processing']);
+
+    $page = Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+      // Full lifecycle, current step greyed out.
+      ->assertActionDisabled('set_processing')
+      ->assertActionEnabled('set_delivered');
+
+    foreach (Order::STATUSES as $status) {
+      $page->assertActionExists('set_' . $status);
     }
   }
 

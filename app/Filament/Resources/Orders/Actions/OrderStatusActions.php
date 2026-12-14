@@ -28,6 +28,38 @@ class OrderStatusActions
    */
   public static function group(): ActionGroup
   {
+    return self::menu()
+      ->iconButton()
+      ->icon(Heroicon::OutlinedArrowPathRoundedSquare)
+      ->color('gray')
+      ->tooltip(__('admin.buttons.change_status'));
+  }
+
+  /**
+   * View-page header dropdown: the same transitions as the row menu, but with a
+   * visible label so it sits next to "Edit" instead of hiding behind an icon.
+   *
+   * This is the point of the action: moving an order from `pending` to `shipped`
+   * is one field, and the edit page exists for nothing else — the header button
+   * applies it in place, on the page the admin is already reading.
+   */
+  public static function header(): ActionGroup
+  {
+    return self::menu()
+      ->button()
+      ->label(__('admin.buttons.change_status'))
+      ->icon(Heroicon::OutlinedArrowPathRoundedSquare)
+      ->color('gray');
+  }
+
+  /**
+   * The dropdown itself: one entry per lifecycle status, coloured like the
+   * badge. Presentation differs per placement (`group()` / `header()`); the
+   * entries, the permission rule and the write are shared, so the list and the
+   * view page can never disagree.
+   */
+  private static function menu(): ActionGroup
+  {
     return ActionGroup::make(array_map(
       fn (string $status): Action => Action::make('set_' . $status)
         ->label(__('admin.statuses.' . $status))
@@ -43,11 +75,7 @@ class OrderStatusActions
           'status' => __('admin.statuses.' . $status),
         ])),
       Order::STATUSES,
-    ))
-      ->iconButton()
-      ->icon(Heroicon::OutlinedArrowPathRoundedSquare)
-      ->color('gray')
-      ->tooltip(__('admin.buttons.change_status'));
+    ));
   }
 
   /**
