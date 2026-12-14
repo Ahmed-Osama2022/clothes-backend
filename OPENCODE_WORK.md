@@ -1245,3 +1245,37 @@ single field. The same menu now lives in the view page's header.
 - Tests (`AdminOrderStatusTest`): the status changes from `ViewOrder`, the header
   menu mirrors the list rules (every status present, current one disabled) and
   the labelled trigger renders. Full suite: **140 passed / 696 assertions**.
+
+## Session 23 — Same colours and line photos on the order pages
+
+The order list and the order page spoke one colour language, the edit page did
+not; and no admin screen ever showed the product photos the receipts carry. Both
+surfaces now share one definition of "how a status looks" and one thumbnail.
+
+- `app/Filament/Support/OrderStatus.php` (new): `label()` / `color()` / `icon()` /
+  `options()`. The list badge, the view-page badge, the quick-change menus (rows +
+  order page header), the bulk select and now the edit form all read it, so a
+  status can no longer be amber in one place and blue in another. Removed the two
+  private copies in `OrderStatusActions` and the two inline `match` blocks in
+  `OrdersTable` / `OrderInfolist`; `OrderForm::statusOptions()` now delegates.
+- `app/Filament/Support/OrderPhoto.php` (new): the line photo as a small 4:5
+  thumbnail (40×50, `loading="lazy"`, rounded) for both the table (`column()`) and
+  the read-only page (`entry()`), plus a neutral data-URI tile for a line with no
+  photo or a file removed from `/storage`.
+- `OrderForm`: a coloured, read-only **Current status** badge (`TextEntry` with
+  `OrderStatus`), sitting next to the existing status `Select` — the colours of
+  the list/view pages are now visible on the edit page too, without duplicating
+  the one-click menu that already lives on the order page header.
+- `ItemsRelationManager` + `OrderInfolist`: the photo column/entry, so the items
+  table on the edit page and the lines on the order page show the same thumbnail
+  of the snapshotted picture (the ordered colour's photo).
+- `lang/{en,ar}/admin.php`: `fields.current_status`. `fields.photo` already
+  existed and is reused.
+- Tests (`tests/Feature/AdminOrderPageTest.php`, new): edit page renders the
+  coloured current status; the items table shows the photo (asserted through
+  Livewire, since relation managers hydrate lazily after the page opens); the
+  order page shows it in the infolist; a missing photo falls back to the neutral
+  tile; the colour/label map matches the enum. Full suite: **145 passed / 717
+  assertions**.
+- Note: the items table is a lazily-loaded relation manager, which is why the
+  page HTML test cannot see its rows — the Livewire assertion is the honest check.

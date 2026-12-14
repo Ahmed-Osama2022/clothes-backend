@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Orders\Actions;
 
 use App\Filament\Resources\Orders\Schemas\OrderForm;
+use App\Filament\Support\OrderStatus;
 use App\Models\Order;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -13,13 +14,13 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 
 /**
- * Fulfilment shortcuts for the order list.
+ * Fulfilment shortcuts for the order screens.
  *
  * Changing a status used to mean: open the order → edit page → change the
- * select → save, i.e. two navigations for a single field. These actions keep the
- * admin in the list: one icon next to the row opens every allowed status, and
- * one click applies it. The same transitions are available for a whole
- * selection through the toolbar's bulk action.
+ * select → save, i.e. two navigations for a single field. These actions apply it
+ * in place: one icon next to a list row, one labelled button in the order page
+ * header, and one bulk action for a whole selection. All three share the entries
+ * (and therefore the colours) defined by {@see \App\Filament\Support\OrderStatus}.
  */
 class OrderStatusActions
 {
@@ -62,9 +63,9 @@ class OrderStatusActions
   {
     return ActionGroup::make(array_map(
       fn (string $status): Action => Action::make('set_' . $status)
-        ->label(__('admin.statuses.' . $status))
-        ->icon(self::icon($status))
-        ->color(self::color($status))
+        ->label(OrderStatus::label($status))
+        ->icon(OrderStatus::icon($status))
+        ->color(OrderStatus::color($status))
         // Same rule as the edit page: only admins may move an order.
         ->visible(fn (Order $record): bool => Gate::allows('update', $record))
         // The current status stays listed but greyed out, so the menu always
@@ -72,7 +73,7 @@ class OrderStatusActions
         ->disabled(fn (Order $record): bool => $record->status === $status)
         ->action(fn (Order $record): Order => self::apply($record, $status))
         ->successNotificationTitle(__('admin.messages.status_changed', [
-          'status' => __('admin.statuses.' . $status),
+          'status' => OrderStatus::label($status),
         ])),
       Order::STATUSES,
     ));
@@ -121,35 +122,5 @@ class OrderStatusActions
     $order->update(['status' => $status]);
 
     return $order;
-  }
-
-  /**
-   * Badge colour of a status, shared with the table column.
-   */
-  private static function color(string $status): string
-  {
-    return match ($status) {
-      'pending' => 'warning',
-      'processing' => 'info',
-      'shipped' => 'primary',
-      'delivered' => 'success',
-      'cancelled' => 'danger',
-      default => 'gray',
-    };
-  }
-
-  /**
-   * Icon for a status entry in the dropdown.
-   */
-  private static function icon(string $status): Heroicon
-  {
-    return match ($status) {
-      'pending' => Heroicon::OutlinedClock,
-      'processing' => Heroicon::OutlinedArrowPath,
-      'shipped' => Heroicon::OutlinedTruck,
-      'delivered' => Heroicon::OutlinedCheckCircle,
-      'cancelled' => Heroicon::OutlinedXCircle,
-      default => Heroicon::OutlinedArrowPath,
-    };
   }
 }

@@ -90,6 +90,7 @@ return [
     'product' => 'Product',
     'customer' => 'Customer',
     'status' => 'Status',
+    'current_status' => 'Current status',
     'number' => 'Order number',
     'total_amount' => 'Order total',
     'subtotal' => 'Subtotal',

@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\Orders\Schemas;
 
 use App\Filament\Support\Money;
+use App\Filament\Support\OrderPhoto;
+use App\Filament\Support\OrderStatus;
 use App\Models\Order;
 use App\Models\OrderItem;
 use Filament\Infolists\Components\RepeatableEntry;
@@ -30,15 +32,8 @@ class OrderInfolist
             TextEntry::make('status')
               ->label(__('admin.fields.status'))
               ->badge()
-              ->formatStateUsing(fn (string $state): string => __('admin.statuses.' . $state))
-              ->color(fn (string $state): string => match ($state) {
-                'pending' => 'warning',
-                'processing' => 'info',
-                'shipped' => 'primary',
-                'delivered' => 'success',
-                'cancelled' => 'danger',
-                default => 'gray',
-              }),
+              ->formatStateUsing(fn (string $state): string => OrderStatus::label($state))
+              ->color(fn (string $state): string => OrderStatus::color($state)),
             TextEntry::make('subtotal')
               ->label(__('admin.fields.subtotal'))
               ->formatStateUsing(fn ($state): ?string => Money::format($state)),
@@ -74,6 +69,8 @@ class OrderInfolist
               ->hiddenLabel()
               ->placeholder(__('admin.empty.items'))
               ->schema([
+                // Same thumbnail as the items table on the edit page.
+                OrderPhoto::entry(),
                 TextEntry::make('product_name')
                   ->label(__('admin.fields.product'))
                   ->placeholder('-'),
@@ -95,7 +92,7 @@ class OrderInfolist
                     $state ?? (float) $record->unit_price * $record->quantity
                   )),
               ])
-              ->columns(['default' => 1, 'md' => 3, 'xl' => 6]),
+              ->columns(['default' => 1, 'md' => 3, 'xl' => 7]),
           ]),
       ]);
   }

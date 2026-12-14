@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Orders\Schemas;
 
 use App\Filament\Support\Money;
+use App\Filament\Support\OrderStatus;
 use App\Models\Order;
 use Filament\Forms\Components\Select;
 use Filament\Infolists\Components\TextEntry;
@@ -32,6 +33,16 @@ class OrderForm
               ->preload()
               ->disabled()
               ->dehydrated(false),
+            // The same coloured badge the list and the order page show, so the
+            // colour language is identical wherever staff lands. The select
+            // below is the editable value being saved.
+            TextEntry::make('current_status')
+              ->label(__('admin.fields.current_status'))
+              ->badge()
+              ->state(fn (?Order $record): ?string => $record?->status)
+              ->formatStateUsing(fn (string $state): string => OrderStatus::label($state))
+              ->color(fn (string $state): string => OrderStatus::color($state))
+              ->placeholder('-'),
             Select::make('status')
               ->label(__('admin.fields.status'))
               ->options(self::statusOptions())
@@ -69,12 +80,7 @@ class OrderForm
    */
   public static function statusOptions(): array
   {
-    $options = [];
-
-    foreach (Order::STATUSES as $status) {
-      $options[$status] = __('admin.statuses.' . $status);
-    }
-
-    return $options;
+    // One definition of the label/colour pair for the whole panel.
+    return OrderStatus::options();
   }
 }

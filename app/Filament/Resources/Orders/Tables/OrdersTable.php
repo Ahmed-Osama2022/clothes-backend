@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Orders\Tables;
 use App\Filament\Resources\Orders\Actions\OrderStatusActions;
 use App\Filament\Resources\Orders\Schemas\OrderForm;
 use App\Filament\Support\Money;
+use App\Filament\Support\OrderStatus;
 use App\Models\Order;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -37,15 +38,8 @@ class OrdersTable
         TextColumn::make('status')
           ->label(__('admin.fields.status'))
           ->badge()
-          ->formatStateUsing(fn (string $state): string => __('admin.statuses.' . $state))
-          ->color(fn (string $state): string => match ($state) {
-            'pending' => 'warning',
-            'processing' => 'info',
-            'shipped' => 'primary',
-            'delivered' => 'success',
-            'cancelled' => 'danger',
-            default => 'gray',
-          })
+          ->formatStateUsing(fn (string $state): string => OrderStatus::label($state))
+          ->color(fn (string $state): string => OrderStatus::color($state))
           ->sortable(),
         TextColumn::make('items_count')
           ->label(__('admin.fields.items'))

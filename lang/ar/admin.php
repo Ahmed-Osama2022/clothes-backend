@@ -90,6 +90,7 @@ return [
     'product' => 'المنتج',
     'customer' => 'العميل',
     'status' => 'الحالة',
+    'current_status' => 'الحالة الحالية',
     'number' => 'رقم الطلب',
     'total_amount' => 'إجمالي الطلب',
     'subtotal' => 'إجمالي المنتجات',

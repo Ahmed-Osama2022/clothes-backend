@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Orders\RelationManagers;
 
 use App\Filament\Support\Money;
+use App\Filament\Support\OrderPhoto;
 use App\Models\OrderItem;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
@@ -26,6 +27,10 @@ class ItemsRelationManager extends RelationManager
   {
     return $table
       ->columns([
+        // Small 4:5 thumbnail of the photo snapshotted at checkout — the same
+        // tile the order page shows. A line without one falls back to a neutral
+        // placeholder instead of an empty cell.
+        OrderPhoto::column(),
         TextColumn::make('product_name')
           ->label(__('admin.fields.product'))
           ->searchable()
